@@ -316,6 +316,8 @@ public final class ResampleMaps {
      * a river two tiles wide, and joining every river neighbour then wires it into a ladder. The root is the mouth:
      * a tile beside the sea (else a lake, else none), the biggest river first, and it flows into that water. Every
      * other tile joins the tile one step nearer the mouth, found breadth first in the order of the edge directions.
+     * Where a river is two tiles wide, the tree leaves the second column as one-tile spurs beside the trunk, mostly
+     * tiles added above where a river only touched at a corner; those tiles lose their river.
      */
     private static void connectRivers(net.sf.freecol.common.model.Map map) {
         final List<Direction> edges = Direction.edgeNeighbours;
@@ -365,6 +367,27 @@ public final class ResampleMaps {
                 }
             }
         }
+        // The spurs: tiles joined only to one river tile, flowing into no water, with another river tile beside.
+        final List<Tile> spurs = new ArrayList<>();
+        for (java.util.Map.Entry<Tile, char[]> e : conns.entrySet()) {
+            int links = 0, rivers = 0;
+            for (int i = 0; i < edges.size(); i++) {
+                final Tile n = e.getKey().getNeighbourOrNull(edges.get(i));
+                if (e.getValue()[i] != '0') links++;
+                if (n != null && n.hasRiver()) rivers++;
+            }
+            if (links == 1 && rivers >= 2) {
+                final int i = new String(e.getValue()).indexOf('1');
+                final Tile n = e.getKey().getNeighbourOrNull(edges.get(i));
+                if (n != null && n.hasRiver()) spurs.add(e.getKey());
+            }
+        }
+        for (Tile t : spurs) {
+            final int i = new String(conns.get(t)).indexOf('1');
+            conns.get(t.getNeighbourOrNull(edges.get(i)))[(i + 2) % edges.size()] = '0';
+            conns.remove(t);
+        }
+        for (Tile t : spurs) t.removeRiver();
         for (java.util.Map.Entry<Tile, char[]> e : conns.entrySet()) {
             e.getKey().getRiver().updateRiverConnections(new String(e.getValue()));
         }
