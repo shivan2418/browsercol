@@ -100,13 +100,39 @@ public final class ResampleMaps {
         for (File f : files) {
             final Specification s = FreeCol.loadSpecification(FreeColRules.getFreeColRulesFile("classic"), null,
                 "model.difficulty.medium");
-            final net.sf.freecol.common.model.Map old = FreeColServer.readMap(f, s);
+            final net.sf.freecol.common.model.Map old = FreeColServer.readMap(staggered(f), s);
             final net.sf.freecol.common.model.Map made = resample(old, s);
             write(made, new File(out, f.getName()));
             if (png != null) dump(made, new File(png, f.getName().replace(".fsm", ".png")));
             System.out.println(f.getName() + " " + old.getWidth() + "x" + old.getHeight() + " -> "
                 + made.getWidth() + "x" + made.getHeight());
         }
+    }
+
+    /**
+     * A copy of a staggered map file that reads as it is. The reader turns a file below savegame version 15 into
+     * its Isometric shape on the square grid (#527, #559), but the resample works on the staggered (x, y), so the
+     * copy says version 15 and nothing is converted.
+     */
+    private static File staggered(File f) throws Exception {
+        final File copy = File.createTempFile("staggered", ".tmp", f.getParentFile());
+        copy.deleteOnExit();
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(f);
+             JarOutputStream jar = new JarOutputStream(new FileOutputStream(copy))) {
+            for (java.util.zip.ZipEntry e : java.util.Collections.list(zip.entries())) {
+                byte[] bytes = zip.getInputStream(e).readAllBytes();
+                if (e.getName().equals("savegame.xml")) {
+                    final String xml = new String(bytes, StandardCharsets.UTF_8);
+                    final String raised = xml.replaceFirst("(<savedGame [^>]*?version=\")14\"", "$1" + "15\"");
+                    if (raised.equals(xml)) throw new IllegalStateException(f + " is not a version 14 map");
+                    bytes = raised.getBytes(StandardCharsets.UTF_8);
+                }
+                jar.putNextEntry(new JarEntry(e.getName()));
+                jar.write(bytes);
+                jar.closeEntry();
+            }
+        }
+        return copy;
     }
 
     private static net.sf.freecol.common.model.Map resample(net.sf.freecol.common.model.Map old, Specification spec)
@@ -226,14 +252,6 @@ public final class ResampleMaps {
                 }
             }
         }
-        for (int i = 0; i < mag.length; i++) {
-            if (mag[i] > 0) map.getTile(i % nw, i / nw).addRiver(mag[i], "0000");
-        }
-        final String none = "1".repeat(Direction.edgeNeighbours.size());
-        map.forEachTile(t -> {
-                final TileImprovement river = t.getRiver();
-                if (river != null) river.updateRiverConnections(none);
-            });
 
         // Regions, from the old tile each new tile took its terrain from.
         for (Region r : regions) map.addRegion(r);
@@ -280,10 +298,76 @@ public final class ResampleMaps {
 
         game.changeMap(map);
 
+        // The rivers go on only now: a tile finds its neighbours through the game's map, and until changeMap that
+        // was the old staggered one, so the connections were worked out against the wrong tiles (#564).
+        for (int i = 0; i < mag.length; i++) {
+            if (mag[i] > 0) map.getTile(i % nw, i / nw).addRiver(mag[i], "0000");
+        }
+        connectRivers(map);
+
         // Coast styles, by FreeCol's own code.
         map.forEachTile(t -> { if (!t.isLand()) TerrainGenerator.encodeStyle(t); });
         map.resetContiguity();
         return map;
+    }
+
+    /**
+     * Join each group of touching river tiles as one tree, so it runs as a river with no loops. Resampling can make
+     * a river two tiles wide, and joining every river neighbour then wires it into a ladder. The root is the mouth:
+     * a tile beside the sea (else a lake, else none), the biggest river first, and it flows into that water. Every
+     * other tile joins the tile one step nearer the mouth, found breadth first in the order of the edge directions.
+     */
+    private static void connectRivers(net.sf.freecol.common.model.Map map) {
+        final List<Direction> edges = Direction.edgeNeighbours;
+        final java.util.Map<Tile, char[]> conns = new HashMap<>();
+        map.forEachTile(t -> { if (t.hasRiver()) conns.put(t, "0".repeat(edges.size()).toCharArray()); });
+        final Set<Tile> seen = new HashSet<>();
+        for (Tile start : map.getTileList(Tile::hasRiver)) {
+            if (seen.contains(start)) continue;
+            // The group, in map order.
+            final List<Tile> group = new ArrayList<>();
+            final java.util.ArrayDeque<Tile> queue = new java.util.ArrayDeque<>(List.of(start));
+            seen.add(start);
+            while (!queue.isEmpty()) {
+                final Tile t = queue.poll();
+                group.add(t);
+                for (Direction d : edges) {
+                    final Tile n = t.getNeighbourOrNull(d);
+                    if (n != null && n.hasRiver() && seen.add(n)) queue.add(n);
+                }
+            }
+            group.sort(java.util.Comparator.comparingInt(Tile::getY).thenComparingInt(Tile::getX));
+            // The mouth.
+            Tile root = group.get(0);
+            Direction out = null;
+            int best = -1;
+            for (Tile t : group) {
+                for (Direction d : edges) {
+                    final Tile n = t.getNeighbourOrNull(d);
+                    if (n == null || n.isLand()) continue;
+                    final int score = (n.getType().getId().equals("model.tile.lake") ? 0 : 10)
+                        + t.getRiver().getMagnitude();
+                    if (score > best) { best = score; root = t; out = d; }
+                }
+            }
+            if (out != null) conns.get(root)[edges.indexOf(out)] = '1';
+            // The tree, breadth first from the mouth.
+            final Set<Tile> joined = new HashSet<>(List.of(root));
+            queue.add(root);
+            while (!queue.isEmpty()) {
+                final Tile t = queue.poll();
+                for (Direction d : edges) {
+                    final Tile n = t.getNeighbourOrNull(d);
+                    if (n == null || !n.hasRiver() || !joined.add(n)) continue;
+                    conns.get(t)[edges.indexOf(d)] = '1';
+                    conns.get(n)[edges.indexOf(d.getReverseDirection())] = '1';
+                    queue.add(n);
+                }
+            }
+        }
+        for (java.util.Map.Entry<Tile, char[]> e : conns.entrySet()) {
+            e.getKey().getRiver().updateRiverConnections(new String(e.getValue()));
+        }
     }
 
     /** Write the game as a map editor's map file, as FreeColServer.saveMapEditorGame does. */
