@@ -523,7 +523,7 @@ final class DebugActions {
         }
         ServerUnit unit = new ServerUnit(this.game, (carrier != null) ? carrier
             : inColony ? colony : tile, p, type, role);
-        p.exploreForUnit(unit);
+        final Set<Tile> explored = p.exploreForUnit(unit);
         unit.setMovesLeft(unit.getInitialMovesLeft());
         // "experience" is what it has gained at "experienceGoods", or at what it works at.
         if (r.get("experience") != null) {
@@ -539,6 +539,9 @@ final class DebugActions {
         ChangeSet cs = new ChangeSet();
         // Another player's unit is shown to the human whether or not the server thinks the human can see the tile.
         cs.add((p == me()) ? See.perhaps() : See.only(me()), tile);
+        // What the new unit sees for the first time: the server counts it as explored, so it is not sent later.
+        explored.remove(tile);
+        if (p == me()) cs.add(See.only(p), explored);
         if (inColony) cs.add(See.only(p), colony);
         if (carrier != null) cs.add(See.only(p), carrier);
         this.sGame.sendTo(me(), cs);
