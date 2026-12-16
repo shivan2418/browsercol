@@ -540,8 +540,7 @@ final class DebugActions {
         // Another player's unit is shown to the human whether or not the server thinks the human can see the tile.
         cs.add((p == me()) ? See.perhaps() : See.only(me()), tile);
         // What the new unit sees for the first time: the server counts it as explored, so it is not sent later.
-        explored.remove(tile);
-        if (p == me()) cs.add(See.only(p), explored);
+        if (p == me()) cs.add(See.only(p), explored.stream().filter(t -> t != tile).toList());
         if (inColony) cs.add(See.only(p), colony);
         if (carrier != null) cs.add(See.only(p), carrier);
         this.sGame.sendTo(me(), cs);
