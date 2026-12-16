@@ -130,6 +130,8 @@ import net.sf.freecol.common.model.UnitType;
 import net.sf.freecol.common.model.UnitTypeChange;
 import net.sf.freecol.common.model.UnitWas;
 import net.sf.freecol.common.model.WorkLocation;
+import net.sf.freecol.common.model.pathfinding.CostDecider;
+import net.sf.freecol.common.model.pathfinding.CostDeciders;
 import net.sf.freecol.common.option.GameOptions;
 import net.sf.freecol.common.util.Introspector;
 import net.sf.freecol.common.util.LogBuilder;
@@ -178,17 +180,17 @@ public final class InGameController extends FreeColClientHolder {
     /** The messages in the last turn report. */
     private final List<ModelMessage> turnReportMessages = new ArrayList<>();
 
-    /** How many more moves than it first looked a short expedition may take. */
-    private static final int EXPEDITION_MIN_DETOUR = 8;
-
     /** A unit's goto into the unexplored. */
     private static class Expedition {
 
         /** The identifier of the tile the unit is going to. */
         private final String destinationId;
 
-        /** The moves the unit may still make before it gives up. */
-        private int movesLeft;
+        /**
+         * The identifiers of the tiles still to go, the destination last.
+         * Not the tiles, which would keep the unit, and so this, for ever.
+         */
+        private volatile List<String> route = Collections.emptyList();
 
         /** A thread is moving the unit. */
         private boolean moving = false;
@@ -196,9 +198,8 @@ public final class InGameController extends FreeColClientHolder {
         /** The unit stopped for something the player has to see to first. */
         private boolean paused = false;
 
-        private Expedition(String destinationId, int movesLeft) {
+        private Expedition(String destinationId) {
             this.destinationId = destinationId;
-            this.movesLeft = movesLeft;
         }
 
         /** Claim the unit for this thread; false if another has it. */
@@ -1223,7 +1224,7 @@ public final class InGameController extends FreeColClientHolder {
             ret = true; // also invalid, but trade route check needed first
         } else if (!changeState(unit, UnitState.ACTIVE)) {
             ret = true; // another error case
-        } else if ((path = unit.findPath(destination)) == null
+        } else if ((path = findGotoPath(unit, destination)) == null
             && isRuledOut(unit, destination)) {
             // The unit was sent into the unexplored, and what has been seen
             // since rules the destination out: it needs new orders.
@@ -1246,7 +1247,7 @@ public final class InGameController extends FreeColClientHolder {
             changeState(unit, UnitState.SKIPPED);
             ret = false;
         } else if (!((isExpedition(unit, destination, path))
-                ? moveExploring(unit, destination, path)
+                ? moveExploring(unit, (Tile)destination, path)
                 : movePath(unit, path))) {
             ret = false; // ask the player to resolve the movePath problem
         } else if (unit.isDisposed() || !player.owns(unit)) {
@@ -1338,31 +1339,87 @@ public final class InGameController extends FreeColClientHolder {
     private boolean isRuledOut(Unit unit, Location destination) {
         return destination instanceof Tile
             && (!((Tile)destination).isExplored()
-                || !unit.isTileAccessible((Tile)destination)
-                || getExpedition(unit, destination) != null);
+                || !unit.isTileAccessible((Tile)destination));
     }
 
     /**
-     * Count the moves on a path.
+     * Find the path for a unit's goto: what is left of its route, if it is
+     * on an expedition, so that it keeps to the way the player saw, and
+     * need not search the map again.
      *
-     * @param path The {@code PathNode} to start from, where the unit is.
-     * @return The number of moves to the end.
+     * @param unit The {@code Unit} to move.
+     * @param destination Where the unit is going.
+     * @return The path from where the unit is, or null if there is none.
      */
-    private static int countMoves(PathNode path) {
-        int n = 0;
-        for (PathNode p = path.next; p != null; p = p.next) n++;
-        return n;
+    public PathNode findGotoPath(Unit unit, Location destination) {
+        final Expedition trip = getExpedition(unit, destination);
+        if (trip != null && unit.hasTile()) {
+            final List<Tile> route = new ArrayList<>();
+            for (String id : trip.route) {
+                final Tile t = getGame().getFreeColGameObject(id, Tile.class);
+                if (t != unit.getTile()) {
+                    route.add(t);
+                } else { // Its move is not noted yet
+                    route.clear();
+                }
+            }
+            if (!route.isEmpty() && unit.getTile().isAdjacent(route.get(0))) {
+                return makePath(unit, route);
+            }
+            // Something else moved the unit: it needs another route.
+        }
+        return unit.findPath(destination);
+    }
+
+    /**
+     * Make a path of a route.
+     *
+     * @param unit The {@code Unit} to move.
+     * @param route The {@code Tile}s to go to in turn from where it is.
+     * @return The path, with the turns it looks to take.
+     */
+    private static PathNode makePath(Unit unit, List<Tile> route) {
+        final CostDecider cost = CostDeciders.exploring();
+        final PathNode first = new PathNode(unit.getTile(),
+            unit.getMovesLeft(), 0, false, null, null);
+        PathNode last = first;
+        for (Tile t : route) {
+            final boolean known = cost.getCost(unit, last.getTile(), t,
+                last.getMovesLeft()) != CostDecider.ILLEGAL_MOVE;
+            last.next = new PathNode(t, (known) ? cost.getMovesLeft() : 0,
+                last.getTurns() + ((known) ? cost.getNewTurns() : 1),
+                false, last, null);
+            last = last.next;
+        }
+        return first;
+    }
+
+    /**
+     * Is something in the way of a unit on an expedition?
+     *
+     * @param unit The {@code Unit} to move.
+     * @param to The next {@code Tile} on its route, which it can see.
+     * @param destination Where the unit is going.
+     * @return True if the unit can not go there, or only by attacking, or if
+     *     another player's settlement lies between it and its destination.
+     */
+    private static boolean isBlocked(Unit unit, Tile to, Tile destination) {
+        final Unit.MoveType mt = unit.getSimpleMoveType(to);
+        return !mt.isLegal() || mt.isAttack()
+            || (to != destination && to.hasSettlement()
+                && !unit.getOwner().owns(to.getSettlement()));
     }
 
     /**
      * Does a unit on a tile meet a player for the first time?  The server
      * then has that player ask for a treaty, but the question comes on
-     * another thread, after the move.
+     * another thread, after the move.  Nobody is met from a ship.
      *
      * @param tile The {@code Tile} the unit is on.
      * @return True if an unknown player has a settlement or unit next to it.
      */
     private boolean meetsStranger(Tile tile) {
+        if (!tile.isLand()) return false;
         final Player player = getMyPlayer();
         for (Tile t : tile.getSurroundingTiles(1, 1)) {
             final Player other = (t.hasSettlement())
@@ -1408,14 +1465,24 @@ public final class InGameController extends FreeColClientHolder {
     }
 
     /**
-     * Follow a path that crosses unexplored tiles, which is a guess: move
-     * one step at a time, and find the way again from what has come into
-     * sight.
+     * Go on with an expedition that stopped for the player
+     * ({@link #getPausedExpeditions}).
      *
-     * The unit gives up, and its orders are cleared, when there is no way
-     * left, or when the trip turns out much longer than it first looked.
-     * Otherwise a unit sent to what is really open sea would follow the
-     * whole coast, as there might be a way beyond each next headland.
+     * @param unit The {@code Unit} to move.
+     */
+    public void resumeExpedition(Unit unit) {
+        if (!requireOurTurn()) return;
+        final UnitWas unitWas = new UnitWas(unit);
+        moveToDestination(unit, null);
+        fireChanges(unitWas);
+        updateGUI(null, false);
+    }
+
+    /**
+     * Follow a path that crosses unexplored tiles, which is a guess, until
+     * something is in the way: then the unit stops and its orders are
+     * cleared.  It does not look for another way, which takes long when much
+     * of the map is unexplored, and would have it follow a coast for turns.
      *
      * It never attacks: the player did not know who was there.  It stops,
      * keeping its orders, when a step brings up something for the player to
@@ -1423,62 +1490,72 @@ public final class InGameController extends FreeColClientHolder {
      *
      * @param unit The {@code Unit} to move.
      * @param destination The unit's destination.
-     * @param path The path to start on.
+     * @param path The path to follow.
      * @return True if automatic movement of the unit can proceed.
      */
-    private boolean moveExploring(Unit unit, Location destination,
-                                  PathNode path) {
+    private boolean moveExploring(Unit unit, Tile destination, PathNode path) {
         Expedition trip;
         synchronized (expeditions) {
             trip = getExpedition(unit, destination);
             if (trip == null) {
-                final int moves = countMoves(path);
-                trip = new Expedition(destination.getId(),
-                    moves + Math.max(moves / 2, EXPEDITION_MIN_DETOUR));
+                trip = new Expedition(destination.getId());
                 expeditions.put(unit, trip);
             }
         }
         // Another thread may be carrying out the goto orders: if it has
-        // this unit, leave it to that, as two would each move it on.
-        if (!trip.begin()) return true;
+        // this unit, leave it to that, as two would each move it on.  Not
+        // true, or the goto orders would try this unit again at once.
+        if (!trip.begin()) return false;
+        trip.route = routeOf(path);
         boolean pause = false;
         try {
-            for (;;) {
-                final Location from = unit.getLocation();
+            boolean proceed = true, stop = false;
+            while (path.next != null) {
                 final PathNode step = path.next;
-                if (step == null) return true;
-                if (unit.hasTile() && step.getDirection() != null
-                    && unit.getMoveType(step.getDirection()).isAttack()) {
-                    askClearGotoOrders(unit);
-                    return false;
-                }
-                final boolean proceed = movePath(unit,
-                    new PathNode(step.getLocation(), step.getMovesLeft(),
-                                 step.getTurns(), step.isOnCarrier(),
-                                 path, null));
-
-                if (unit.isDisposed() || !getMyPlayer().owns(unit)
-                    || unit.getLocation() == from // Out of moves, or blocked
-                    || unit.getDestination() != destination
-                    || unit.isAtLocation(destination)) return proceed;
-
-                trip.movesLeft--;
-                path = unit.findPath(destination);
-                if (path == null || (crossesUnexplored(path)
-                        && countMoves(path) > trip.movesLeft)) {
+                if (isBlocked(unit, step.getTile(), destination)) {
                     askClearGotoOrders(unit);
                     return proceed && unit.getMovesLeft() <= 0;
                 }
                 if (unit.getMovesLeft() <= 0) return proceed;
-                if (!proceed || meetsStranger(unit.getTile())
-                    || getGUI().isPanelShowing()) {
+                if (stop) {
                     pause = true;
                     return false;
                 }
+
+                final Location from = unit.getLocation();
+                // With too few moves left for this step, the unit is skipped
+                // until the next turn.
+                proceed = movePath(unit,
+                    new PathNode(step.getLocation(), 0, 0, false, path, null));
+                if (unit.isDisposed() || !getMyPlayer().owns(unit)
+                    || unit.getLocation() == from
+                    || unit.getDestination() != destination
+                    || unit.isAtLocation(destination)) return proceed;
+
+                path = step;
+                path.previous = null;
+                trip.route = routeOf(path);
+                stop = !proceed || meetsStranger(unit.getTile())
+                    || getGUI().isPanelShowing();
             }
+            return true;
         } finally {
             trip.end(pause);
         }
+    }
+
+    /**
+     * Get the route of a path.
+     *
+     * @param path The {@code PathNode} to start from, where the unit is.
+     * @return The identifiers of the tiles after it.
+     */
+    private static List<String> routeOf(PathNode path) {
+        final List<String> route = new ArrayList<>();
+        for (PathNode p = path.next; p != null; p = p.next) {
+            route.add(p.getTile().getId());
+        }
+        return route;
     }
 
     /**

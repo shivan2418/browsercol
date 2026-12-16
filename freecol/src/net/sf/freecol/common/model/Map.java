@@ -1303,8 +1303,7 @@ public class Map extends FreeColGameObject implements Location, Iterable<Tile> {
     /**
      * Find a path that may cross unexplored tiles, taking each of them to
      * be one the unit can enter.  The path is a guess: follow it one step
-     * at a time, and find it again as the terrain comes into sight.  It
-     * uses only what the player knows, so there is none when explored
+     * at a time, while nothing is in the way.  It uses only what the player knows, so there is none when explored
      * terrain shuts the unit off from the end.
      *
      * @param unit The {@code Unit} to find the path for.

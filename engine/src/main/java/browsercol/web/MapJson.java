@@ -3,6 +3,7 @@ package browsercol.web;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Function;
 
 import net.sf.freecol.common.i18n.Messages;
 import net.sf.freecol.common.model.Ability;
@@ -102,6 +103,15 @@ final class MapJson {
      * @param fogShown The display fog of war client option.
      */
     static String of(Game game, Player player, Unit active, boolean fogShown) {
+        return of(game, player, active, fogShown, u -> u.findPath(u.getDestination()));
+    }
+
+    /**
+     * The map, with the active unit's way to its destination from elsewhere than a search.
+     *
+     * @param way Finds the path of a unit that has a destination.
+     */
+    static String of(Game game, Player player, Unit active, boolean fogShown, Function<Unit, PathNode> way) {
         final boolean fog = fogShown && game.getSpecification().getBoolean(GameOptions.FOG_OF_WAR);
         final Map map = game.getMap();
         final StringBuilder regions = new StringBuilder(map.getWidth() * map.getHeight());
@@ -193,7 +203,7 @@ final class MapJson {
             .putRaw("settlements", Json.array(settlements))
             .putRaw("units", Json.array(units))
             .putRaw("active", xy(at))
-            .putRaw("activeUnit", (active == null) ? "null" : activeUnit(active))
+            .putRaw("activeUnit", (active == null) ? "null" : activeUnit(active, way))
             .toString();
     }
 
@@ -218,7 +228,7 @@ final class MapJson {
     }
 
     /** InfoPanel.fillUnitPanel's picture, text and cargo, and the path MapViewer draws. */
-    private static String activeUnit(Unit u) {
+    private static String activeUnit(Unit u, Function<Unit, PathNode> way) {
         final List<String> units = new ArrayList<>();
         for (Unit aboard : u.getUnitList()) {
             units.add(new Json()
@@ -244,19 +254,19 @@ final class MapJson {
             .putRaw("keys", unitKeyJson(u))
             .putRaw("units", Json.array(units))
             .putRaw("goods", Json.array(goods))
-            .putRaw("path", path(u))
+            .putRaw("path", path(u, way))
             .toString();
     }
 
     /** SwingGUI.updateUnitPath: the way to the unit's destination, if any. */
-    private static String path(Unit u) {
+    private static String path(Unit u, Function<Unit, PathNode> way) {
         final Location destination = u.getDestination();
         if (destination == null
             || ((FreeColGameObject)destination).isDisposed()
             || u.isAtLocation(destination)) return "null";
         final PathNode path;
         try {
-            path = u.findPath(destination);
+            path = way.apply(u);
         } catch (RuntimeException e) {
             return "null";
         }

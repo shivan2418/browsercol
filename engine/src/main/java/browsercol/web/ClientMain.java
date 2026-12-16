@@ -902,6 +902,9 @@ public final class ClientMain {
         return MapJson.of(engine.getGame(), engine.getClient().getMyPlayer(),
                           engine.getClient().getGUI().getActiveUnit(),
                           engine.getClient().getClientOptions()
-                              .getBoolean(ClientOptions.DISPLAY_FOG_OF_WAR));
+                              .getBoolean(ClientOptions.DISPLAY_FOG_OF_WAR),
+                          // A unit on its way into the unexplored keeps to its route: no search, which is
+                          // slow when land has just come into its way.
+                          u -> engine.getClient().getInGameController().findGotoPath(u, u.getDestination()));
     }
 }
