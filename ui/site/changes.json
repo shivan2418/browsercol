@@ -1,5 +1,14 @@
 [
   {
+    "build": 27,
+    "date": "2026-12-16",
+    "new": [
+      "Go To works into unexplored territory. The unit follows the path shown and steps round small obstacles. If there's no short way round, it stops and waits for new orders. It won't attack anyone it finds on the way."
+    ],
+    "fixed": [],
+    "changed": ["Moving a unit one step responds a little faster, mainly on slower computers."]
+  },
+  {
     "build": 26,
     "date": "2026-11-21",
     "new": [],
