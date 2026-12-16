@@ -477,6 +477,12 @@ class GoToUnexploredTest {
             .findFirst().orElse(null);
     }
 
+    /** The server's tile so many moves along a path as MapJson.path writes it. */
+    private Tile tileOn(String path, int move) {
+        final String[] at = path.replaceAll("^\\[\\[|\\]\\]$", "").split("\\],\\[")[move].split(",");
+        return truth().getTile(Integer.parseInt(at[0]), Integer.parseInt(at[1]));
+    }
+
     private void makeLand(Tile t) {
         t.setType(server.getGame().getSpecification().getTileType("model.tile.grassland"));
     }
@@ -490,8 +496,7 @@ class GoToUnexploredTest {
         final Tile to = farSea(start, 9);
         assertNotNull(to, "open sea");
         final String path = client.getCommands().pathTo(ship.getId(), to.getX(), to.getY());
-        final String[] island = path.replaceAll("^\\[\\[|\\]\\]$", "").split("\\],\\[")[5].split(",");
-        makeLand(truth().getTile(Integer.parseInt(island[0]), Integer.parseInt(island[1])));
+        makeLand(tileOn(path, 5));
 
         sendAndPlay(ship, clientTile(to), 20);
         assertEquals(clientTile(to), ship.getTile(), "the ship arrived");
@@ -512,5 +517,50 @@ class GoToUnexploredTest {
         sendAndPlay(ship, clientTile(to), 20);
         assertTrue(ship.getTile().getDistanceTo(clientTile(start)) < 5, "the ship stays off the land");
         assertTrue(moves.get() <= 8, () -> "it gives up soon: " + moves.get() + " moves");
+    }
+
+    @Test
+    @Timeout(400)
+    void aScoutStepsRoundASmallLake() throws Exception {
+        startGame(true);
+        final Tile[] way = pair((a, b) -> b.isLand() && openLand(a, b));
+        final Unit scout = addScout(way[0]);
+        final Tile to = clientTile(way[1]);
+        final String path = client.getCommands().pathTo(scout.getId(), to.getX(), to.getY());
+        final Tile lake = tileOn(path, 4);
+        assertFalse(clientTile(lake).isExplored(), "the player does not know of the lake");
+        lake.setType(server.getGame().getSpecification().getTileType("model.tile.lake"));
+
+        sendAndPlay(scout, to, 20);
+        assertEquals(to, scout.getTile(), () -> "the scout arrived; asked " + asked);
+        assertTrue(clientTile(lake).isExplored() && !clientTile(lake).isLand(), "past the lake");
+        assertTrue(moves.get() <= steps(path) + 4, () -> moves.get() + " moves for " + path);
+    }
+
+    @Test
+    @Timeout(400)
+    void aUnitStepsRoundAForeignUnitAndDoesNotAttackIt() throws Exception {
+        startGame();
+        final Tile[] way = pair((a, b) -> b.isLand() && openLand(a, b));
+        final ServerPlayer natives = (ServerPlayer)server.getGame().getLiveNativePlayerList().get(0);
+        final Unit dragoon = addUnit("model.unit.veteranSoldier", "model.role.dragoon", way[0]);
+        final Tile to = clientTile(way[1]);
+        final String path = client.getCommands().pathTo(dragoon.getId(), to.getX(), to.getY());
+        final Tile post = tileOn(path, 4);
+        final ServerUnit brave = new ServerUnit(server.getGame(), post, natives,
+            server.getGame().getSpecification().getUnitType("model.unit.brave"));
+
+        goTo(dragoon, to);
+        for (int i = 0; i < 20 && dragoon.getDestination() != null; i++) {
+            brave.setLocation(post); // It stays where it is.
+            for (int w = 0; w < 100 && goesOn(dragoon); w++) Thread.sleep(20);
+            if (dragoon.getDestination() == null) break;
+            endTurn();
+            send(() -> client.getCommands().executeGotoOrders()).get(60, TimeUnit.SECONDS);
+        }
+        assertFalse(asked.stream().anyMatch(a -> a.startsWith("confirm:") && a.toLowerCase().contains("attack")
+                || a.startsWith("preCombat")), () -> "nobody is attacked: " + asked);
+        assertFalse(brave.isDisposed(), "the brave lives");
+        assertEquals(to, dragoon.getTile(), () -> "the dragoon went round; asked " + asked);
     }
 }

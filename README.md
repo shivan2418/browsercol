@@ -199,7 +199,8 @@ Click one of your colonies to open its colony panel.
 
 Go To (hold the left button on a tile and let go, or `G` and a click) also
 takes an unexplored tile, which FreeCol's does not: the unit follows the path
-shown until something is in its way, and then stops and waits for new orders.
+shown and steps round small things in its way, for up to 4 extra moves over
+the trip. If there is no short way round, it stops and waits for new orders.
 It does not attack anyone it finds there. For a dialog on the way it waits,
 and then goes on.
 

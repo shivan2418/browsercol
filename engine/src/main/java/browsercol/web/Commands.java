@@ -172,8 +172,9 @@ public final class Commands {
 
     /**
      * Send a unit to a tile along its best path. The tile may be unexplored:
-     * the unit then follows its path until it arrives or something is in the
-     * way, which clears its orders. The Browser UI names the unit
+     * the unit then follows its path, stepping round small things in its way,
+     * until it arrives or there is no short way round, which clears its
+     * orders. The Browser UI names the unit
      * the goto drag started from: the active unit may have moved on since
      * (a move still running makes the client pick the next unit), and the
      * order must stay with the unit the player dragged.
