@@ -230,6 +230,36 @@ public final class CostDeciders {
     };
 
 
+    /**
+     * A {@code CostDecider} for a path into unexplored territory: an
+     * unexplored tile is taken to be one the unit can enter, at the
+     * cost {@code Unit.getMoveCost} guesses.  On explored tiles the path
+     * keeps clear of other players' settlements and units, even for a unit
+     * that could attack them.
+     */
+    private static class ExploringCostDecider extends BaseCostDecider {
+
+        @Override
+        public int getCost(Unit unit, Location oldLocation,
+                           Location newLocation, int movesLeft) {
+            final Tile oldTile = oldLocation.getTile();
+            final Tile newTile = newLocation.getTile();
+            if (oldTile != null && newTile != null && !newTile.isExplored()) {
+                return adjust(unit, oldTile, newTile, movesLeft);
+            }
+            final CostDecider known
+                = (unit.isNaval() && !unit.isOffensiveUnit())
+                ? avoidNavalDanger()
+                : avoidSettlementsAndBlockingUnits();
+            final int cost = known.getCost(unit, oldLocation, newLocation,
+                                           movesLeft);
+            this.movesLeft = known.getMovesLeft();
+            this.newTurns = known.getNewTurns();
+            return cost;
+        }
+    };
+
+
     // Public interface
 
     /**
@@ -322,6 +352,16 @@ public final class CostDeciders {
      */
     public static CostDecider tileCost() {
         return new TileCostDecider();
+    }
+
+    /**
+     * Get a {@code CostDecider} for a path that may cross unexplored
+     * tiles, which are taken to be passable.
+     *
+     * @return The {@code CostDecider}.
+     */
+    public static CostDecider exploring() {
+        return new ExploringCostDecider();
     }
 
     /**

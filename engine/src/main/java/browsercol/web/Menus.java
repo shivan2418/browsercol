@@ -128,11 +128,17 @@ final class Menus {
     String tile(int x, int y) {
         final Tile tile = this.client.getGame().getMap().getTile(x, y);
         final Player player = me();
-        // Nothing is known of an unexplored tile, and its label would give it away.
-        if (tile == null || player == null || !tile.isExplored()) return "null";
+        if (tile == null || player == null) return "null";
         final Builder b = new Builder();
         final Unit active = this.client.getGUI().getActiveUnit();
         final String at = x + "," + y;
+        if (!tile.isExplored()) {
+            // Nothing is known of an unexplored tile, but the active unit can be sent to find out.
+            if (active == null || !player.owns(active) || !active.hasTile()
+                || active.findPath(tile) == null) return "null";
+            b.add("goto:" + at, text("goToThisTile"));
+            return b.build(text("unexplored"));
+        }
         if (active != null && player.owns(active) && active.getTile() != null) {
             final Tile from = active.getTile();
             if (active.isOffensiveUnit() && from.isAdjacent(tile)

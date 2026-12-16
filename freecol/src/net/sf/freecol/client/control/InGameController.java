@@ -40,6 +40,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map.Entry;
+import java.util.WeakHashMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.logging.Level;
@@ -176,6 +177,54 @@ public final class InGameController extends FreeColClientHolder {
 
     /** The messages in the last turn report. */
     private final List<ModelMessage> turnReportMessages = new ArrayList<>();
+
+    /** How many more moves than it first looked a short expedition may take. */
+    private static final int EXPEDITION_MIN_DETOUR = 8;
+
+    /** A unit's goto into the unexplored. */
+    private static class Expedition {
+
+        /** The identifier of the tile the unit is going to. */
+        private final String destinationId;
+
+        /** The moves the unit may still make before it gives up. */
+        private int movesLeft;
+
+        /** A thread is moving the unit. */
+        private boolean moving = false;
+
+        /** The unit stopped for something the player has to see to first. */
+        private boolean paused = false;
+
+        private Expedition(String destinationId, int movesLeft) {
+            this.destinationId = destinationId;
+            this.movesLeft = movesLeft;
+        }
+
+        /** Claim the unit for this thread; false if another has it. */
+        private synchronized boolean begin() {
+            if (this.moving) return false;
+            this.moving = true;
+            this.paused = false;
+            return true;
+        }
+
+        private synchronized void end(boolean paused) {
+            this.moving = false;
+            this.paused = paused;
+        }
+
+        private synchronized boolean isPaused() {
+            return this.paused;
+        }
+    }
+
+    /**
+     * The expeditions under way.  They are not saved: a unit in a loaded
+     * game starts counting again.  Held weakly, not to keep an old game.
+     */
+    private final java.util.Map<Unit, Expedition> expeditions
+        = Collections.synchronizedMap(new WeakHashMap<>());
 
 
     /**
@@ -661,6 +710,7 @@ public final class InGameController extends FreeColClientHolder {
         if (!askAssignTradeRoute(unit, null)
             || !askSetDestination(unit, null)) return false;
 
+        expeditions.remove(unit);
         getGUI().clearGotoPath();
         return true;
     }
@@ -1173,7 +1223,13 @@ public final class InGameController extends FreeColClientHolder {
             ret = true; // also invalid, but trade route check needed first
         } else if (!changeState(unit, UnitState.ACTIVE)) {
             ret = true; // another error case
-        } else if ((path = unit.findPath(destination)) == null) {
+        } else if ((path = unit.findPath(destination)) == null
+            && isRuledOut(unit, destination)) {
+            // The unit was sent into the unexplored, and what has been seen
+            // since rules the destination out: it needs new orders.
+            askClearGotoOrders(unit);
+            ret = false;
+        } else if (path == null) {
             // No path to destination. Give the player a chance to do
             // something about it, but default to skipping this unit as
             // the path blockage is most likely just transient
@@ -1189,7 +1245,9 @@ public final class InGameController extends FreeColClientHolder {
             showInformationPanel(unit, template);
             changeState(unit, UnitState.SKIPPED);
             ret = false;
-        } else if (!movePath(unit, path)) {
+        } else if (!((isExpedition(unit, destination, path))
+                ? moveExploring(unit, destination, path)
+                : movePath(unit, path))) {
             ret = false; // ask the player to resolve the movePath problem
         } else if (unit.isDisposed() || !player.owns(unit)) {
             /*
@@ -1222,6 +1280,205 @@ public final class InGameController extends FreeColClientHolder {
             ret = true;
         }
         return ret;
+    }
+
+    /**
+     * Does a path cross a tile the player has not explored?
+     *
+     * @param path The {@code PathNode} to check.
+     * @return True if any tile on the path is unexplored.
+     */
+    private static boolean crossesUnexplored(PathNode path) {
+        for (PathNode p = path; p != null; p = p.next) {
+            if (p.getTile() != null && !p.getTile().isExplored()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Get the expedition a unit is on.
+     *
+     * @param unit The {@code Unit} to check.
+     * @param destination Where the unit is going.
+     * @return The {@code Expedition}, or null if the unit has not set off
+     *     into the unexplored to get to this destination.
+     */
+    private Expedition getExpedition(Unit unit, Location destination) {
+        final Expedition trip = expeditions.get(unit);
+        return (trip != null && trip.destinationId.equals(destination.getId()))
+            ? trip : null;
+    }
+
+    /**
+     * Should a unit follow a path as an expedition?  A ship bound for an
+     * explored place just sails its path, unexplored tiles or not.
+     *
+     * @param unit The {@code Unit} to check.
+     * @param destination Where the unit is going.
+     * @param path The path there.
+     * @return True if {@link #moveExploring} should move the unit.
+     */
+    private boolean isExpedition(Unit unit, Location destination,
+                                 PathNode path) {
+        return destination instanceof Tile
+            && (getExpedition(unit, destination) != null
+                || (crossesUnexplored(path)
+                    && (!unit.isNaval()
+                        || !((Tile)destination).isExplored())));
+    }
+
+    /**
+     * Has exploring ruled out the destination of a unit that has no path to
+     * it, so that waiting for the way to clear is no use?
+     *
+     * @param unit The {@code Unit} to check.
+     * @param destination The {@code Location} it has no path to.
+     * @return True if the unit needs new orders.
+     */
+    private boolean isRuledOut(Unit unit, Location destination) {
+        return destination instanceof Tile
+            && (!((Tile)destination).isExplored()
+                || !unit.isTileAccessible((Tile)destination)
+                || getExpedition(unit, destination) != null);
+    }
+
+    /**
+     * Count the moves on a path.
+     *
+     * @param path The {@code PathNode} to start from, where the unit is.
+     * @return The number of moves to the end.
+     */
+    private static int countMoves(PathNode path) {
+        int n = 0;
+        for (PathNode p = path.next; p != null; p = p.next) n++;
+        return n;
+    }
+
+    /**
+     * Does a unit on a tile meet a player for the first time?  The server
+     * then has that player ask for a treaty, but the question comes on
+     * another thread, after the move.
+     *
+     * @param tile The {@code Tile} the unit is on.
+     * @return True if an unknown player has a settlement or unit next to it.
+     */
+    private boolean meetsStranger(Tile tile) {
+        final Player player = getMyPlayer();
+        for (Tile t : tile.getSurroundingTiles(1, 1)) {
+            final Player other = (t.hasSettlement())
+                ? t.getSettlement().getOwner()
+                : (t.isLand() && t.getFirstUnit() != null)
+                ? t.getFirstUnit().getOwner()
+                : null;
+            if (other != null && other != player
+                && !player.hasContacted(other)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Is any unit on its way into the unexplored?
+     *
+     * @return True if there may be one.
+     */
+    public boolean hasExpeditions() {
+        return !expeditions.isEmpty();
+    }
+
+    /**
+     * Get our units that stopped on their way into the unexplored for
+     * something the player had to see to first, and can go on.
+     *
+     * @return A list of {@code Unit}s.
+     */
+    public List<Unit> getPausedExpeditions() {
+        final List<Unit> units;
+        synchronized (expeditions) {
+            units = new ArrayList<>(expeditions.keySet());
+        }
+        units.removeIf(u -> {
+                final Location destination = u.getDestination();
+                final Expedition trip = (destination == null) ? null
+                    : getExpedition(u, destination);
+                return trip == null || !trip.isPaused() || u.isDisposed()
+                    || !getMyPlayer().owns(u) || u.getMovesLeft() <= 0
+                    || u.getState() != UnitState.ACTIVE;
+            });
+        return units;
+    }
+
+    /**
+     * Follow a path that crosses unexplored tiles, which is a guess: move
+     * one step at a time, and find the way again from what has come into
+     * sight.
+     *
+     * The unit gives up, and its orders are cleared, when there is no way
+     * left, or when the trip turns out much longer than it first looked.
+     * Otherwise a unit sent to what is really open sea would follow the
+     * whole coast, as there might be a way beyond each next headland.
+     *
+     * It never attacks: the player did not know who was there.  It stops,
+     * keeping its orders, when a step brings up something for the player to
+     * see to (see {@link #getPausedExpeditions}).
+     *
+     * @param unit The {@code Unit} to move.
+     * @param destination The unit's destination.
+     * @param path The path to start on.
+     * @return True if automatic movement of the unit can proceed.
+     */
+    private boolean moveExploring(Unit unit, Location destination,
+                                  PathNode path) {
+        Expedition trip;
+        synchronized (expeditions) {
+            trip = getExpedition(unit, destination);
+            if (trip == null) {
+                final int moves = countMoves(path);
+                trip = new Expedition(destination.getId(),
+                    moves + Math.max(moves / 2, EXPEDITION_MIN_DETOUR));
+                expeditions.put(unit, trip);
+            }
+        }
+        // Another thread may be carrying out the goto orders: if it has
+        // this unit, leave it to that, as two would each move it on.
+        if (!trip.begin()) return true;
+        boolean pause = false;
+        try {
+            for (;;) {
+                final Location from = unit.getLocation();
+                final PathNode step = path.next;
+                if (step == null) return true;
+                if (unit.hasTile() && step.getDirection() != null
+                    && unit.getMoveType(step.getDirection()).isAttack()) {
+                    askClearGotoOrders(unit);
+                    return false;
+                }
+                final boolean proceed = movePath(unit,
+                    new PathNode(step.getLocation(), step.getMovesLeft(),
+                                 step.getTurns(), step.isOnCarrier(),
+                                 path, null));
+
+                if (unit.isDisposed() || !getMyPlayer().owns(unit)
+                    || unit.getLocation() == from // Out of moves, or blocked
+                    || unit.getDestination() != destination
+                    || unit.isAtLocation(destination)) return proceed;
+
+                trip.movesLeft--;
+                path = unit.findPath(destination);
+                if (path == null || (crossesUnexplored(path)
+                        && countMoves(path) > trip.movesLeft)) {
+                    askClearGotoOrders(unit);
+                    return proceed && unit.getMovesLeft() <= 0;
+                }
+                if (unit.getMovesLeft() <= 0) return proceed;
+                if (!proceed || meetsStranger(unit.getTile())
+                    || getGUI().isPanelShowing()) {
+                    pause = true;
+                    return false;
+                }
+            }
+        } finally {
+            trip.end(pause);
+        }
     }
 
     /**
@@ -4416,7 +4673,10 @@ public final class InGameController extends FreeColClientHolder {
                                   final Unit unit, final String name) {
         if (tile == null || unit == null || region == null) return false;
 
-        return askServer().newRegionName(region, tile, unit, name);
+        final boolean ret = askServer().newRegionName(region, tile, unit, name);
+        // The unit that discovered it may have stopped for this.
+        getGUI().resumeExpeditions();
+        return ret;
     }
 
     /**

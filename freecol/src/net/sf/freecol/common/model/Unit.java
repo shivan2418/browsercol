@@ -149,6 +149,13 @@ public class Unit extends GoodsLocation
      */
     public static final int MANY_TURNS = 10000;
 
+    /**
+     * What moving to an unexplored tile is taken to cost, when finding a
+     * path that crosses some: all water costs 3, and most land 3 or 6.
+     */
+    private static final int UNEXPLORED_SEA_COST = 3;
+    private static final int UNEXPLORED_LAND_COST = 6;
+
     /** Default value of unpriced units, used in evaluate_for. */
     public static final int DEFAULT_UNIT_VALUE = 500;
     
@@ -2228,7 +2235,9 @@ public class Unit extends GoodsLocation
         // Remember to also change map.findPath(...) if you change anything
         // here.
 
-        int cost = target.getType().getBasicMoveCost();
+        int cost = (target.isExplored())
+            ? target.getType().getBasicMoveCost()
+            : (isNaval()) ? UNEXPLORED_SEA_COST : UNEXPLORED_LAND_COST;
         if (target.isLand() && !isNaval()) {
             TileItemContainer container = target.getTileItemContainer();
             if (container != null) {

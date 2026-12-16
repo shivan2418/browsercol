@@ -1,0 +1,441 @@
+package browsercol.web;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiPredicate;
+import java.util.function.BooleanSupplier;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import net.sf.freecol.common.model.Game;
+import net.sf.freecol.common.model.IndianSettlement;
+import net.sf.freecol.common.model.Map;
+import net.sf.freecol.common.model.Tile;
+import net.sf.freecol.common.model.Unit;
+import net.sf.freecol.server.model.ServerPlayer;
+import net.sf.freecol.server.model.ServerUnit;
+
+
+/**
+ * A Go To to a tile the player has not explored: the unit sets off on a
+ * guess, finds its way again as the terrain comes into sight, and either
+ * arrives or, once it sees that it can not, stops and asks for orders.
+ */
+class GoToUnexploredTest {
+
+    private static final String SCOUT = "model.unit.seasonedScout";
+
+    private final ExecutorService toClient = Executors.newSingleThreadExecutor();
+    private final ExecutorService toServer = Executors.newSingleThreadExecutor();
+    /** The player's commands, one at a time, as ClientMain runs them. */
+    private final ExecutorService commands = Executors.newSingleThreadExecutor();
+    /** The questions the Engine asks, and the windows it shows. */
+    private final List<String> asked = new CopyOnWriteArrayList<>();
+    /** A question with this in it stays open: its id goes to {@link #heldQuestion}. */
+    private volatile String hold = null;
+    private volatile Integer heldQuestion = null;
+    /** How many moves the client sent the server, which answers none until this, if set, counts down. */
+    private final AtomicInteger moves = new AtomicInteger();
+    private volatile CountDownLatch slowMove = null;
+    private ServerEngine server;
+    private ClientEngine client;
+
+    @AfterEach
+    void stop() {
+        toClient.shutdownNow();
+        toServer.shutdownNow();
+        commands.shutdownNow();
+    }
+
+    private static void eventually(String what, BooleanSupplier ok) throws InterruptedException {
+        for (int i = 0; i < 1500 && !ok.getAsBoolean(); i++) Thread.sleep(20);
+        assertTrue(ok.getAsBoolean(), what);
+    }
+
+    /** Start a game with no rumours; the fake Browser UI ends turns and cancels every other question. */
+    private void startGame() throws Exception {
+        final CountDownLatch finished = new CountDownLatch(1);
+        server = new ServerEngine(xml -> toClient.execute(() -> client.receive(xml)));
+        client = new ClientEngine(new ClientEngine.ServerLink() {
+                public void connect() { server.connect(); }
+                public void post(String xml) {
+                    final CountDownLatch wait = xml.contains("<move ") ? slowMove : null;
+                    if (xml.contains("<move ")) moves.incrementAndGet();
+                    toServer.execute(() -> {
+                            if (wait != null) await(wait);
+                            server.receive(xml);
+                        });
+                }
+            }, new ClientEngine.Listener() {
+                public void gameStarted(Game game) { }
+                public void roundDone(int round, long millis) { }
+                public void finished(Game game) { finished.countDown(); }
+            }, new WebGUI.BrowserUI() {
+                public void show(String kind, String json) { asked.add(kind + ":" + json); }
+                public void ask(int id, String kind, String json) {
+                    asked.add(kind + ":" + json);
+                    if (hold != null && json.contains(hold)) {
+                        heldQuestion = id;
+                        return;
+                    }
+                    final String answer = kind.equals("endTurn") ? "ok" : null;
+                    toClient.execute(() -> client.answer(id, answer));
+                }
+                public void command(String name, Runnable run) { send(run); }
+            });
+        server.startGame("classic", GamePreset.parse("{\"seed\":1}"));
+        assertTrue(client.startGame(0), "login");
+        FirstTurn.await(finished);
+        // A rumour asks whether to explore it, and ends the Go To if not: none where the units go.
+        for (Tile t : truth().getTileList(t -> t.hasLostCityRumour() && !clientTile(t).isExplored())) {
+            t.removeLostCityRumour();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Run a player's command, and what follows every command. */
+    private Future<?> send(Runnable run) {
+        return commands.submit(() -> client.job(() -> {
+                run.run();
+                client.getCommands().afterCommand();
+            }));
+    }
+
+    private void goTo(Unit unit, Tile to) throws Exception {
+        final AtomicBoolean ok = new AtomicBoolean();
+        send(() -> ok.set(client.getCommands().goTo(unit.getId(), to.getX(), to.getY()))).get(60, TimeUnit.SECONDS);
+        assertTrue(ok.get(), "it sets off");
+    }
+
+    private Map truth() {
+        return server.getGame().getMap();
+    }
+
+    private Tile clientTile(Tile t) {
+        return client.getGame().getMap().getTile(t.getX(), t.getY());
+    }
+
+    /** Whether the client knows nothing of a tile nor of any within a radius of it. */
+    private boolean unexploredAround(Tile t, int radius) {
+        if (clientTile(t).isExplored()) return false;
+        for (Tile n : t.getSurroundingTiles(1, radius)) if (clientTile(n).isExplored()) return false;
+        return true;
+    }
+
+    private static boolean quiet(Tile t) {
+        return t.getUnitCount() == 0 && !t.hasSettlement();
+    }
+
+    /** No settlement near a tile, whose people could stand in a unit's way. */
+    private static boolean remote(Tile t, int radius) {
+        if (!quiet(t)) return false;
+        for (Tile n : t.getSurroundingTiles(1, radius)) if (!quiet(n)) return false;
+        return true;
+    }
+
+    /**
+     * Land to set a scout down on, and a tile some way off for it to go to,
+     * both unexplored and remote, clear of the polar strips.
+     */
+    private Tile[] pair(BiPredicate<Tile, Tile> fits) {
+        final int polar = truth().getHeight() / 6;
+        for (Tile from : truth().getTileList(t -> t.isLand() && t.getY() > polar
+                && t.getY() < truth().getHeight() - polar && remote(t, 2) && unexploredAround(t, 4))) {
+            for (Tile to : from.getSurroundingTiles(8, 12)) {
+                if (remote(to, 2) && unexploredAround(to, 1) && fits.test(from, to)) return new Tile[] { from, to };
+            }
+        }
+        return null;
+    }
+
+    /** How many moves by land from one tile to another, keeping off settlements; -1 for no way. */
+    private static int byLand(Tile from, Tile to) {
+        final java.util.Map<Tile, Integer> moves = new HashMap<>();
+        final ArrayDeque<Tile> next = new ArrayDeque<>();
+        moves.put(from, 0);
+        next.add(from);
+        while (!next.isEmpty()) {
+            final Tile t = next.remove();
+            if (t == to) return moves.get(t);
+            for (Tile n : t.getSurroundingTiles(1, 1)) {
+                if (!n.isLand() || n.hasSettlement() || moves.containsKey(n)) continue;
+                moves.put(n, moves.get(t) + 1);
+                next.add(n);
+            }
+        }
+        return -1;
+    }
+
+    /** A way by land that bends, but not by much. */
+    private static boolean bendingWay(Tile from, Tile to) {
+        final int moves = byLand(from, to);
+        return moves > from.getDistanceTo(to) && moves <= from.getDistanceTo(to) + 3;
+    }
+
+    private Unit addScout(Tile at) throws InterruptedException {
+        return addUnit(SCOUT, "model.role.scout", at);
+    }
+
+    private Unit addUnit(String type, String role, Tile at) throws InterruptedException {
+        server.debug("{\"action\":\"addUnit\",\"type\":\"" + type + "\",\"role\":\"" + role + "\",\"x\":"
+            + at.getX() + ",\"y\":" + at.getY() + "}");
+        final Tile tile = clientTile(at);
+        eventually("the new unit", () -> tile.getUnitList().stream().anyMatch(u -> u.getType().getId().equals(type)));
+        return tile.getUnitList().stream().filter(u -> u.getType().getId().equals(type)).findFirst().get();
+    }
+
+    private void endTurn() throws InterruptedException {
+        final int turn = client.getGame().getTurn().getNumber();
+        final Commands commands = client.getCommands();
+        commands.endTurn();
+        for (int i = 0; i < 3000; i++) {
+            if (client.getClient().currentPlayerIsMyPlayer()
+                && client.getGame().getTurn().getNumber() > turn) return;
+            if (i % 100 == 99) commands.endTurn(); // a no-op while the AI plays
+            Thread.sleep(20);
+        }
+        throw new AssertionError("the turn ended within 60 s; asked " + asked);
+    }
+
+    /** Send a unit, and play turns until its Go To is over. */
+    private void sendAndPlay(Unit unit, Tile to, int turns) throws Exception {
+        final Tile from = unit.getTile();
+        goTo(unit, to);
+        assertNotEquals(from, unit.getTile(), () -> "it moves at once; asked " + asked);
+        playOn(unit, turns);
+    }
+
+    /** Play turns until a unit's Go To is over. */
+    private void playOn(Unit unit, int turns) throws Exception {
+        for (int i = 0; i < turns && unit.getDestination() != null && !unit.isDisposed(); i++) {
+            // It goes on by itself past the dialogs the way brings up.
+            for (int w = 0; w < 100 && unit.getDestination() != null && unit.getMovesLeft() > 0; w++) Thread.sleep(20);
+            assertTrue(unit.getDestination() == null || unit.getMovesLeft() == 0,
+                () -> "it uses its moves: " + unit + " at " + unit.getTile() + "; asked " + asked);
+            if (unit.getDestination() == null) break;
+            endTurn();
+            send(() -> client.getCommands().executeGotoOrders()).get(60, TimeUnit.SECONDS);
+        }
+        assertNull(unit.getDestination(), () -> "the Go To is over: " + unit + " at " + unit.getTile()
+            + "; asked " + asked);
+    }
+
+    private boolean toldItCannot() {
+        return asked.stream().anyMatch(a -> a.contains("unable to find a path"));
+    }
+
+    @Test
+    @Timeout(400)
+    void aShipSailsToAnUnexploredTile() throws Exception {
+        startGame();
+        final Unit ship = client.getClient().getMyPlayer().getUnits().filter(Unit::isNaval).findFirst().get();
+        final Tile start = truth().getTile(ship.getTile().getX(), ship.getTile().getY());
+        final Tile to = start.getSurroundingTiles(6, 14).stream()
+            .filter(t -> !t.isLand() && t.getContiguity() == start.getContiguity() && remote(t, 1)
+                && unexploredAround(t, 2)).findFirst().orElse(null);
+        assertNotNull(to, "open sea the player has not seen");
+
+        final String path = client.getCommands().pathTo(ship.getId(), to.getX(), to.getY());
+        assertTrue(path.startsWith("[[" + start.getX() + "," + start.getY() + ","), path);
+        assertTrue(path.matches(".*\\[" + to.getX() + "," + to.getY() + ",\\d+\\]\\]"), path);
+
+        sendAndPlay(ship, clientTile(to), 20);
+        assertEquals(clientTile(to), ship.getTile(), () -> "the ship arrived; asked " + asked);
+    }
+
+    @Test
+    @Timeout(400)
+    void aScoutCrossesUnexploredLand() throws Exception {
+        startGame();
+        final Tile[] way = pair(GoToUnexploredTest::bendingWay);
+        assertNotNull(way, "two tiles of a land nobody has seen");
+        final Unit scout = addScout(way[0]);
+        final Tile to = clientTile(way[1]);
+        assertFalse(to.isExplored(), "the scout does not see its destination yet");
+        assertNotEquals("null", client.getCommands().pathTo(scout.getId(), to.getX(), to.getY()), "the preview");
+
+        sendAndPlay(scout, to, 20);
+        assertEquals(to, scout.getTile(), () -> "the scout arrived; asked " + asked);
+    }
+
+    @Test
+    @Timeout(400)
+    void aScoutSentToWhatTurnsOutToBeSeaStopsAndWaitsForOrders() throws Exception {
+        startGame();
+        final Tile[] way = pair((a, b) -> !b.isLand());
+        assertNotNull(way, "land nobody has seen, with sea some way off");
+        final Unit scout = addScout(way[0]);
+
+        sendAndPlay(scout, clientTile(way[1]), 20);
+        assertTrue(scout.getTile().isLand(), "the scout stays on land: " + scout.getTile());
+        assertFalse(toldItCannot(), () -> "no message window: " + asked);
+    }
+
+    @Test
+    @Timeout(240)
+    void thereIsNoWayToAnUnexploredTileThatKnownSeaShutsOff() throws Exception {
+        startGame();
+        final Tile[] way = pair((a, b) -> !b.isLand()
+            && b.getSurroundingTiles(1, 1).stream().noneMatch(Tile::isLand));
+        assertNotNull(way, "a sea tile with sea all round it");
+        final Unit scout = addScout(way[0]);
+        client.debugApplied(server.debug("{\"action\":\"revealMap\",\"reveal\":true}"));
+        final Tile to = clientTile(way[1]);
+        eventually("the map explored", () -> client.getGame().getMap().getTileSet(t -> !t.isExplored()).isEmpty());
+        // The one tile left unexplored has known sea all round it.
+        to.setType(null);
+
+        final Commands commands = client.getCommands();
+        assertEquals("null", commands.pathTo(scout.getId(), to.getX(), to.getY()));
+        assertFalse(commands.goTo(scout.getId(), to.getX(), to.getY()));
+        assertNull(scout.getDestination());
+        assertEquals(clientTile(way[0]), scout.getTile());
+    }
+
+    @Test
+    @Timeout(240)
+    void aRightClickOnAnUnexploredTileOffersOnlyGoTo() throws Exception {
+        startGame();
+        final Unit ship = client.getClient().getMyPlayer().getUnits().filter(Unit::isNaval).findFirst().get();
+        client.getClient().getGUI().changeView(ship, false);
+        final Tile to = ship.getTile().getSurroundingTiles(1, 14).stream()
+            .filter(t -> !t.isExplored()).findFirst().get();
+        final String menu = client.getMenus().tile(to.getX(), to.getY());
+        assertTrue(menu.contains("\"goto:" + to.getX() + "," + to.getY() + "\""), menu);
+        assertFalse(menu.contains("\"tile:"), "nothing is known of the tile: " + menu);
+    }
+
+    /** The region naming dialog is asked on a thread of its own, after the move that discovers the region. */
+    @Test
+    @Timeout(400)
+    void theUnitWaitsWhileADialogTheWayBroughtUpIsOpen() throws Exception {
+        startGame();
+        final Tile[] way = pair(GoToUnexploredTest::bendingWay);
+        final Unit scout = addScout(way[0]);
+        final Tile to = clientTile(way[1]);
+        hold = "You have discovered";
+        goTo(scout, to);
+        eventually("a region to name", () -> heldQuestion != null);
+        final Tile stands = scout.getTile();
+        final int moves = scout.getMovesLeft();
+        assertTrue(moves > 0, "the scout could go on");
+        // Other commands, and the work of other threads, do not send it on either.
+        send(() -> client.getCommands().exploreOn()).get(60, TimeUnit.SECONDS);
+        client.getClient().getGUI().resumeExpeditions();
+        Thread.sleep(1500);
+        assertEquals(stands, scout.getTile(), () -> "the scout waits for the open dialog; asked " + asked);
+        assertEquals(to, scout.getDestination(), "with its orders");
+
+        hold = null;
+        client.answer(heldQuestion, null);
+        eventually("the scout goes on once it is answered", () -> scout.getTile() != stands);
+        eventually("it uses its moves", () -> scout.getMovesLeft() == 0 || scout.getDestination() == null);
+    }
+
+    /** A soldier, who could attack, sent blindly to where a native brave stands. */
+    @Test
+    @Timeout(400)
+    void aUnitDoesNotAttackWhomItFindsAtItsDestination() throws Exception {
+        startGame();
+        final Tile[] way = pair(GoToUnexploredTest::bendingWay);
+        final ServerPlayer natives = (ServerPlayer)server.getGame().getLiveNativePlayerList().get(0);
+        final Unit dragoon = addUnit("model.unit.veteranSoldier", "model.role.dragoon", way[0]);
+        assertTrue(dragoon.isOffensiveUnit(), "a unit that can attack");
+        final ServerUnit brave = new ServerUnit(server.getGame(), way[1], natives,
+            server.getGame().getSpecification().getUnitType("model.unit.brave"));
+        final Tile to = clientTile(way[1]);
+        assertFalse(to.isExplored(), "the player does not know of the brave");
+
+        goTo(dragoon, to);
+        for (int i = 0; i < 20 && dragoon.getDestination() != null; i++) {
+            // The brave stays where it is.
+            brave.setLocation(way[1]);
+            for (int w = 0; w < 100 && dragoon.getDestination() != null && dragoon.getMovesLeft() > 0; w++) Thread.sleep(20);
+            if (dragoon.getDestination() == null) break;
+            endTurn();
+            send(() -> client.getCommands().executeGotoOrders()).get(60, TimeUnit.SECONDS);
+        }
+        assertNull(dragoon.getDestination(), () -> "it needs new orders: at " + dragoon.getTile() + "; asked " + asked);
+        assertFalse(asked.stream().anyMatch(a -> a.startsWith("confirm:") && a.toLowerCase().contains("attack")
+                || a.startsWith("preCombat")), () -> "nobody is attacked: " + asked);
+        assertFalse(brave.isDisposed(), "the brave lives");
+    }
+
+    /** A scout sent blindly to what is a native village meets its people, then asks what to do there. */
+    @Test
+    @Timeout(400)
+    void aScoutThatFindsAVillageAtItsDestinationAsksWhatToDoThere() throws Exception {
+        startGame();
+        Tile[] way = null;
+        for (Tile from : truth().getTileList(t -> t.isLand() && remote(t, 1) && unexploredAround(t, 4))) {
+            for (Tile to : from.getSurroundingTiles(5, 7)) {
+                if (!(to.getSettlement() instanceof IndianSettlement) || clientTile(to).isExplored()) continue;
+                final int moves = to.getSurroundingTiles(1, 1).stream().mapToInt(n -> byLand(from, n))
+                    .filter(m -> m >= 0).min().orElse(99);
+                if (moves <= 7) way = new Tile[] { from, to };
+            }
+            if (way != null) break;
+        }
+        assertNotNull(way, "a village some way off");
+        final Unit scout = addScout(way[0]);
+        sendAndPlay(scout, clientTile(way[1]), 20);
+        eventually("the choice of what to do there",
+            () -> asked.stream().anyMatch(a -> a.startsWith("choice:") && a.contains("chief")));
+    }
+
+    /**
+     * The threads that handle the server's messages carry out the Go To
+     * orders too. In the browser one can run only while another waits, for
+     * the server's answer to a move, say: here it finds the unit being moved.
+     */
+    @Test
+    @Timeout(400)
+    void anotherThreadLeavesAUnitAloneThatIsWaitingForTheServer() throws Exception {
+        startGame();
+        final Tile[] way = pair(GoToUnexploredTest::bendingWay);
+        final Unit scout = addScout(way[0]);
+        final Tile to = clientTile(way[1]);
+        // The order is given, but the server does not answer the first move yet.
+        slowMove = new CountDownLatch(1);
+        final Future<?> command = send(() -> client.getCommands().goTo(scout.getId(), to.getX(), to.getY()));
+        eventually("the first move is sent", () -> moves.get() == 1);
+
+        final Thread other = new Thread(client.getClient().getInGameController()::executeGotoOrders, "gotos");
+        other.start();
+        Thread.sleep(1000);
+        assertEquals(1, moves.get(), "the other thread does not move the unit as well");
+        slowMove.countDown();
+        other.join(30_000);
+        assertFalse(other.isAlive(), "the other thread is done");
+        command.get(60, TimeUnit.SECONDS);
+
+        playOn(scout, 20);
+        assertEquals(to, scout.getTile(), () -> "the scout arrived; asked " + asked);
+        assertEquals(List.of(), FirstTurn.reported(), "nothing failed");
+    }
+}

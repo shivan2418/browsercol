@@ -1820,6 +1820,12 @@ public class GUI extends FreeColClientHolder {
     }
 
     /**
+     * Something a unit on its way into the unexplored may have stopped for
+     * is seen to: let the units that did go on, if nothing else is open.
+     */
+    public void resumeExpeditions() {}
+
+    /**
      * Is another panel being displayed.
      *
      * Used by: many Actions

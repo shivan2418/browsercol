@@ -171,7 +171,9 @@ public final class Commands {
     }
 
     /**
-     * Send a unit to a tile along its best path. The Browser UI names the unit
+     * Send a unit to a tile along its best path. The tile may be unexplored:
+     * the unit then goes by what it can see, finding its way again at each
+     * step, until it arrives or sees that it cannot. The Browser UI names the unit
      * the goto drag started from: the active unit may have moved on since
      * (a move still running makes the client pick the next unit), and the
      * order must stay with the unit the player dragged.
@@ -198,6 +200,29 @@ public final class Commands {
         // A Go To into a foreign settlement goes on past the regions it discovers, and steps in (#400).
         this.intoSettlements.goOn(unit);
         return true;
+    }
+
+    /**
+     * The units that stopped on their way into the unexplored, for a dialog
+     * or a pop-up (a region to name, natives met), go on once it is
+     * answered. FreeCol's goto would leave them standing until the end of
+     * the turn, and exploring brings these up all the time.
+     *
+     * @return True if a unit went on.
+     */
+    boolean exploreOn() {
+        if (!this.client.currentPlayerIsMyPlayer()) return false;
+        boolean ret = false;
+        for (Unit unit : igc().getPausedExpeditions()) {
+            if (gui().isPanelShowing() || (gui() instanceof WebGUI && ((WebGUI)gui()).isAsking())) break;
+            final PathNode path = unit.findPath(unit.getDestination());
+            if (path == null) {
+                igc().clearGotoOrders(unit);
+            } else {
+                ret |= igc().goToTile(unit, path);
+            }
+        }
+        return ret;
     }
 
     /**

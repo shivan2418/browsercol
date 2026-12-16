@@ -1301,6 +1301,28 @@ public class Map extends FreeColGameObject implements Location, Iterable<Tile> {
     }
 
     /**
+     * Find a path that may cross unexplored tiles, taking each of them to
+     * be one the unit can enter.  The path is a guess: follow it one step
+     * at a time, and find it again as the terrain comes into sight.  It
+     * uses only what the player knows, so there is none when explored
+     * terrain shuts the unit off from the end.
+     *
+     * @param unit The {@code Unit} to find the path for.
+     * @param start The {@code Tile} in which the path starts from.
+     * @param end The {@code Tile} at the end of the path.
+     * @param carrier An optional naval carrier {@code Unit} to use.
+     * @param lb An optional {@code LogBuilder} to log to.
+     * @return A path starting at the start tile and ending at the end
+     *     tile, or null if none found.
+     */
+    private PathNode findExploringPath(Unit unit, Tile start, Tile end,
+                                       Unit carrier, LogBuilder lb) {
+        return searchMap(unit, start, GoalDeciders.getLocationGoalDecider(end),
+                         CostDeciders.exploring(), INFINITY, carrier,
+                         getManhattenHeuristic(end), true, lb);
+    }
+
+    /**
      * Finish processing a path.
      *
      * @param path The {@code PathNode} to finish.
@@ -1357,24 +1379,11 @@ public class Map extends FreeColGameObject implements Location, Iterable<Tile> {
         PathNode p, path;
         Tile tile;
         if (realEnd instanceof Tile && !((Tile)realEnd).isExplored()) {
-            // Do not allow finding a path into unexplored territory,
-            // as we do not have the terrain type and thus can not
-            // calculate costs, but relent if the unexplored tile borders
-            // an explored one on the same contiguity.
-            Tile closest = (start instanceof Tile)
-                ? getClosestTile((Tile)start,
-                    transform(((Tile)realEnd).getSurroundingTiles(1, 1),
-                        t -> t.isExplored()
-                            && isSameContiguity(t, start)))
+            // We do not have the terrain type, so guess the way there.
+            path = (start instanceof Tile)
+                ? findExploringPath(unit, (Tile)start, (Tile)realEnd,
+                                    carrier, lb)
                 : null;
-            path = (closest == null) ? null
-                : this.findPath(unit, start, closest, carrier,
-                                costDecider, lb);
-            if (path != null) {
-                PathNode last = path.getLastNode();
-                last.next = new PathNode((Tile)realEnd, 0,
-                    last.getTurns()+1, last.isOnCarrier(), last, null);
-            }
 
         } else if (start instanceof Europe && realEnd instanceof Europe) {
             // 0: Europe->Europe: Create a trivial path.
@@ -1467,6 +1476,16 @@ public class Map extends FreeColGameObject implements Location, Iterable<Tile> {
             } else {
                 path = findMapPath(unit, (Tile)start, (Tile)realEnd,
                                    carrier, costDecider, lb);
+                if (path == null && costDecider == null && carrier == null
+                    && unit != null && !unit.isNaval()
+                    && ((Tile)realEnd).isLand() && getGame().isInClient()) {
+                    // No known way by land, but there may be one through
+                    // unexplored tiles, such as to a destination that was
+                    // unexplored when the unit set off.  (The ordinary
+                    // search already takes ships through them.)
+                    path = findExploringPath(unit, (Tile)start, (Tile)realEnd,
+                                             null, lb);
+                }
             }
         } else {
             throw new IllegalStateException("Can not happen: " + start
@@ -1739,6 +1758,23 @@ public class Map extends FreeColGameObject implements Location, Iterable<Tile> {
     };
 
     /**
+     * Searches for a path to a goal, without taking unexplored tiles to be
+     * passable.
+     *
+     * @see #searchMap(Unit, Tile, GoalDecider, CostDecider, int, Unit,
+     *     SearchHeuristic, boolean, LogBuilder)
+     */
+    private PathNode searchMap(final Unit unit, final Tile start,
+                               final GoalDecider goalDecider,
+                               final CostDecider costDecider,
+                               final int maxTurns, final Unit carrier,
+                               final SearchHeuristic searchHeuristic,
+                               final LogBuilder lb) {
+        return searchMap(unit, start, goalDecider, costDecider, maxTurns,
+                         carrier, searchHeuristic, false, lb);
+    }
+
+    /**
      * Searches for a path to a goal determined by the given
      * {@code GoalDecider}.
      *
@@ -1768,6 +1804,8 @@ public class Map extends FreeColGameObject implements Location, Iterable<Tile> {
      *     maximum search range for a goal.
      * @param carrier An optional naval carrier {@code Unit} to use.
      * @param searchHeuristic An optional {@code SearchHeuristic}.
+     * @param exploring Take unexplored tiles to be passable, whatever the
+     *     unit (needs a {@code CostDecider} that can cost them).
      * @param lb An optional {@code LogBuilder} to log to.
      * @return A path to a goal determined by the given
      *     {@code GoalDecider}.
@@ -1777,6 +1815,7 @@ public class Map extends FreeColGameObject implements Location, Iterable<Tile> {
                                final CostDecider costDecider,
                                final int maxTurns, final Unit carrier,
                                final SearchHeuristic searchHeuristic,
+                               final boolean exploring,
                                final LogBuilder lb) {
         final HashMap<String, PathNode> openMap = new HashMap<>();
         final HashMap<String, PathNode> closedMap = new HashMap<>();
@@ -1894,10 +1933,17 @@ ok:     while (!openMap.isEmpty()) {
                 // Is this move to the goal?  Use fake high cost so
                 // this does not become cached inside the goal decider
                 // as the preferred path.
-                boolean isGoal = goalDecider.check(unit,
+                final boolean unknown = exploring && !moveTile.isExplored();
+                boolean isGoal = !unknown && goalDecider.check(unit,
                     new PathNode(moveTile, 0, INFINITY/2, false,
                                  currentNode, null));
-                if (isGoal) {
+                if (unknown) {
+                    // The move type of an unexplored tile means nothing.
+                    move = new MoveCandidate(currentUnit, currentNode,
+                        moveTile, currentMovesLeft, currentTurns,
+                        currentOnCarrier, costDecider);
+                    stepLog = "?";
+                } else if (isGoal) {
                     if (lb != null) lb.add(" *goal*", umt);
                     if (unitMove) {
                         if (moveTile.hasSettlement() && currentOnCarrier && carrierMove) {

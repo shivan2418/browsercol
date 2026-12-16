@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
 import javax.swing.ImageIcon;
@@ -429,6 +430,8 @@ public class WebGUI extends GUI {
     private final Questions questions;
     /** Keeps every dialog modal, as in Swing (#393, #401). */
     private final ModalGate modalGate;
+    /** How many dialogs that defer are open or wait to open ({@link #defer}). */
+    private final AtomicInteger deferred = new AtomicInteger();
     /** The pop-ups open on the Browser UI's screen (#433). */
     private final Popups popups = new Popups();
     private volatile Unit activeUnit = null;
@@ -491,6 +494,8 @@ public class WebGUI extends GUI {
                     igc.endTurn(true);
                 } else if (then == Popups.Then.END_TURN_ANSWERED) {
                     igc.endTurn(false);
+                } else if (this.engine.getCommands().exploreOn()) {
+                    // A unit that stopped for them on its way into the unexplored went on.
                 } else if (fcc.getMyPlayer().hasNextActiveUnit()) {
                     // A unit waits for orders: it is selected, as after a move.
                     igc.nextActiveUnit();
@@ -780,6 +785,7 @@ public class WebGUI extends GUI {
      * later. The dialogs that defer are listed in the class comment.
      */
     private void defer(String name, Runnable task) {
+        this.deferred.incrementAndGet();
         new Thread(() -> {
                 try {
                     // The dialog and its handler are one job: other questions
@@ -788,8 +794,29 @@ public class WebGUI extends GUI {
                 } catch (RuntimeException | Error ex) {
                     logger.log(Level.WARNING,
                                "WebGUI: " + name + " failed: " + ex, ex);
+                } finally {
+                    this.deferred.decrementAndGet();
+                    resumeExpeditions();
                 }
         }, "WebGUI-" + name).start();
+    }
+
+    /** Whether a dialog is open, or waits to open. */
+    boolean isAsking() {
+        return this.deferred.get() > 0 || this.modalGate.isOpen();
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * They go on as a command, after the ones waiting: the dialog may be
+     * answered before the command that moved the unit is done with it.
+     */
+    @Override
+    public void resumeExpeditions() {
+        final Commands commands = this.engine.getCommands();
+        if (commands == null || !getFreeColClient().getInGameController().hasExpeditions()) return;
+        this.ui.command("exploreOn", commands::exploreOn);
     }
 
     /**

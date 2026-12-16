@@ -197,6 +197,13 @@ wheel. Click a unit to select it; click again to cycle through a stack,
 units aboard ships included. Click a tile to send the active unit there.
 Click one of your colonies to open its colony panel.
 
+Go To (hold the left button on a tile and let go, or `G` and a click) also
+takes an unexplored tile, which FreeCol's does not: the unit assumes it can
+get there and finds its way again at each step. It stops for new orders when
+it sees there is no way, when the trip turns out much longer than it looked,
+or rather than attack someone it finds there. For a dialog on the way it
+waits, and then goes on.
+
 | Key | Order |
 | --- | --- |
 | Arrows / numpad | Move one step |
