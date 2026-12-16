@@ -36,8 +36,8 @@ import net.sf.freecol.server.model.ServerUnit;
 
 /**
  * A Go To to a tile the player has not explored: the unit sets off on a
- * guess, looks at each step whether the way is still open, and either
- * arrives or, once something is in the way, stops and asks for orders.
+ * guess, looks at each step whether the way is still open, steps round what
+ * is in the way if that is short, and else stops and asks for orders.
  */
 class GoToUnexploredTest {
 
@@ -295,7 +295,7 @@ class GoToUnexploredTest {
 
         sendAndPlay(scout, clientTile(way[1]), 20);
         assertTrue(scout.getTile().isLand(), "the scout stays on land: " + scout.getTile());
-        assertTrue(moves.get() < planned, () -> moves.get() + " moves, of a way of " + planned);
+        assertTrue(moves.get() <= planned + 4, () -> moves.get() + " moves, of a way of " + planned);
         assertFalse(toldItCannot(), () -> "no message window: " + asked);
     }
 
@@ -317,7 +317,7 @@ class GoToUnexploredTest {
         final int planned = steps(client.getCommands().pathTo(ship.getId(), to.getX(), to.getY()));
         sendAndPlay(ship, clientTile(to), 20);
         assertNotEquals(clientTile(to), ship.getTile());
-        assertTrue(moves.get() < planned, () -> moves.get() + " moves, of a way of " + planned);
+        assertTrue(moves.get() <= planned + 4, () -> moves.get() + " moves, of a way of " + planned);
     }
 
     /** How many moves a path as MapJson.path writes it has. */
@@ -466,5 +466,51 @@ class GoToUnexploredTest {
         playOn(scout, 20);
         assertEquals(to, scout.getTile(), () -> "the scout arrived; asked " + asked);
         assertEquals(List.of(), FirstTurn.reported(), "nothing failed");
+    }
+
+    /** A tile straight out from the ship, over sea the player has not seen. */
+    private Tile farSea(Tile start, int distance) {
+        return start.getSurroundingTiles(distance, distance).stream()
+            .filter(t -> !clientTile(t).isExplored()
+                && start.getSurroundingTiles(1, distance).stream().noneMatch(n -> n.isLand()
+                    && start.getDistanceTo(n) + n.getDistanceTo(t) <= distance + 4))
+            .findFirst().orElse(null);
+    }
+
+    private void makeLand(Tile t) {
+        t.setType(server.getGame().getSpecification().getTileType("model.tile.grassland"));
+    }
+
+    @Test
+    @Timeout(400)
+    void aShipStepsRoundASmallIsland() throws Exception {
+        startGame(true);
+        final Unit ship = client.getClient().getMyPlayer().getUnits().filter(Unit::isNaval).findFirst().get();
+        final Tile start = truth().getTile(ship.getTile().getX(), ship.getTile().getY());
+        final Tile to = farSea(start, 9);
+        assertNotNull(to, "open sea");
+        final String path = client.getCommands().pathTo(ship.getId(), to.getX(), to.getY());
+        final String[] island = path.replaceAll("^\\[\\[|\\]\\]$", "").split("\\],\\[")[5].split(",");
+        makeLand(truth().getTile(Integer.parseInt(island[0]), Integer.parseInt(island[1])));
+
+        sendAndPlay(ship, clientTile(to), 20);
+        assertEquals(clientTile(to), ship.getTile(), "the ship arrived");
+        assertTrue(moves.get() <= steps(path) + 4, () -> moves.get() + " moves for " + path);
+    }
+
+    @Test
+    @Timeout(400)
+    void aShipDoesNotSailAlongALongCoast() throws Exception {
+        startGame(true);
+        final Unit ship = client.getClient().getMyPlayer().getUnits().filter(Unit::isNaval).findFirst().get();
+        final Tile start = truth().getTile(ship.getTile().getX(), ship.getTile().getY());
+        final Tile to = farSea(start, 12);
+        assertNotNull(to, "open sea");
+        // A coast all round the ship, five moves out.
+        for (Tile t : start.getSurroundingTiles(5, 5)) makeLand(t);
+
+        sendAndPlay(ship, clientTile(to), 20);
+        assertTrue(ship.getTile().getDistanceTo(clientTile(start)) < 5, "the ship stays off the land");
+        assertTrue(moves.get() <= 8, () -> "it gives up soon: " + moves.get() + " moves");
     }
 }

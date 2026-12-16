@@ -180,6 +180,12 @@ public final class InGameController extends FreeColClientHolder {
     /** The messages in the last turn report. */
     private final List<ModelMessage> turnReportMessages = new ArrayList<>();
 
+    /** How many moves longer than its first path an expedition may be. */
+    private static final int EXPEDITION_DETOUR = 4;
+
+    /** The longest way round an expedition looks for, until back on its path. */
+    private static final int EXPEDITION_DETOUR_LENGTH = 12;
+
     /** A unit's goto into the unexplored. */
     private static class Expedition {
 
@@ -191,6 +197,9 @@ public final class InGameController extends FreeColClientHolder {
          * Not the tiles, which would keep the unit, and so this, for ever.
          */
         private volatile List<String> route = Collections.emptyList();
+
+        /** How many moves longer the route may still get. */
+        private int detour = EXPEDITION_DETOUR;
 
         /** A thread is moving the unit. */
         private boolean moving = false;
@@ -1411,6 +1420,104 @@ public final class InGameController extends FreeColClientHolder {
     }
 
     /**
+     * Count the moves on a path.
+     *
+     * @param path The {@code PathNode} to start from, where the unit is.
+     * @return The number of moves to the end.
+     */
+    private static int countMoves(PathNode path) {
+        int n = 0;
+        for (PathNode p = path.next; p != null; p = p.next) n++;
+        return n;
+    }
+
+    /**
+     * Could a unit on an expedition cross a tile, as far as the player
+     * knows?  Another player's unit may be gone by the time it gets there.
+     *
+     * @param unit The {@code Unit} to move.
+     * @param tile The {@code Tile} to cross.
+     * @return True if the tile is unexplored, or nothing lasting bars it.
+     */
+    private static boolean isPassable(Unit unit, Tile tile) {
+        return !tile.isExplored()
+            || (unit.isTileAccessible(tile) && !tile.hasLostCityRumour()
+                && (!tile.hasSettlement()
+                    || unit.getOwner().owns(tile.getSettlement())));
+    }
+
+    /**
+     * Find a short way round what is in a unit's way, back to the path it
+     * was following.  Only tiles near that path are looked at, so this is
+     * quick however much of the map is unexplored.
+     *
+     * @param unit The {@code Unit} to move.
+     * @param path The blocked path, from where the unit is.
+     * @param destination Where the unit is going.
+     * @param extra How many moves longer the new path may be.
+     * @return The new path, or null if there is none.
+     */
+    private static PathNode findDetour(Unit unit, PathNode path,
+                                       Tile destination, int extra) {
+        final List<Tile> route = new ArrayList<>();
+        for (PathNode p = path.next; p != null; p = p.next) {
+            route.add(p.getTile());
+        }
+        // Come back to the path after the last tile known to be barred (the
+        // next one is), near enough for a way round to be short.
+        int first = 1;
+        for (int i = 1; i < route.size(); i++) {
+            if (route.get(i) == destination && destination.isExplored()
+                && !unit.isTileAccessible(destination)
+                && !destination.hasSettlement()) return null;
+            if (route.get(i) != destination
+                && !isPassable(unit, route.get(i))) first = i + 1;
+        }
+        final int last = Math.min(route.size(), EXPEDITION_DETOUR_LENGTH);
+
+        final java.util.Map<Tile, Tile> cameFrom = new HashMap<>();
+        final Tile start = unit.getTile();
+        cameFrom.put(start, null);
+        List<Tile> reached = new ArrayList<>();
+        reached.add(start);
+        int best = extra + 1, back = -1;
+        for (int moves = 1; moves <= EXPEDITION_DETOUR_LENGTH
+                 && !reached.isEmpty(); moves++) {
+            final List<Tile> next = new ArrayList<>();
+            for (Tile from : reached) {
+                for (Tile to : from.getSurroundingTiles(1, 1)) {
+                    if (cameFrom.containsKey(to)
+                        || ((from == start) ? isBlocked(unit, to, destination)
+                            : to != destination && !isPassable(unit, to))) continue;
+                    // How much longer than the path, if it goes straight back.
+                    int longer = Integer.MAX_VALUE;
+                    for (int i = first; i < last; i++) {
+                        longer = Math.min(longer, moves
+                            + to.getDistanceTo(route.get(i)) - (i + 1));
+                    }
+                    if (longer >= best) continue;
+                    cameFrom.put(to, from);
+                    next.add(to);
+                    final int at = route.indexOf(to);
+                    if (at >= first && at < last && moves - (at + 1) < best) {
+                        best = moves - (at + 1);
+                        back = at;
+                    }
+                }
+            }
+            reached = next;
+        }
+        if (back < 0) return null;
+
+        final List<Tile> detour = new ArrayList<>();
+        for (Tile t = route.get(back); t != start; t = cameFrom.get(t)) {
+            detour.add(0, t);
+        }
+        detour.addAll(route.subList(back + 1, route.size()));
+        return makePath(unit, detour);
+    }
+
+    /**
      * Does a unit on a tile meet a player for the first time?  The server
      * then has that player ask for a treaty, but the question comes on
      * another thread, after the move.  Nobody is met from a ship.
@@ -1480,9 +1587,10 @@ public final class InGameController extends FreeColClientHolder {
 
     /**
      * Follow a path that crosses unexplored tiles, which is a guess, until
-     * something is in the way: then the unit stops and its orders are
-     * cleared.  It does not look for another way, which takes long when much
-     * of the map is unexplored, and would have it follow a coast for turns.
+     * something is in the way.  Then it steps round, if that is short; if
+     * not, it stops and its orders are cleared.  It does not look for
+     * another way to its destination, which takes long when much of the map
+     * is unexplored, and would have it follow a coast for turns.
      *
      * It never attacks: the player did not know who was there.  It stops,
      * keeping its orders, when a step brings up something for the player to
@@ -1513,8 +1621,15 @@ public final class InGameController extends FreeColClientHolder {
             while (path.next != null) {
                 final PathNode step = path.next;
                 if (isBlocked(unit, step.getTile(), destination)) {
-                    askClearGotoOrders(unit);
-                    return proceed && unit.getMovesLeft() <= 0;
+                    final int before = countMoves(path);
+                    path = findDetour(unit, path, destination, trip.detour);
+                    if (path == null) {
+                        askClearGotoOrders(unit);
+                        return proceed && unit.getMovesLeft() <= 0;
+                    }
+                    trip.detour -= countMoves(path) - before;
+                    trip.route = routeOf(path);
+                    continue;
                 }
                 if (unit.getMovesLeft() <= 0) return proceed;
                 if (stop) {
