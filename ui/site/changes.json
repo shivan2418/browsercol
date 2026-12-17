@@ -1,5 +1,15 @@
 [
   {
+    "build": 29,
+    "date": "2026-12-17",
+    "new": [
+      "Classic taxes: the King changes your tax at fixed intervals, as in the original Colonization. Harder levels have shorter intervals. Strong Sons of Liberty and a full treasury bring larger raises, a high tax and loyal colonies can bring a cut, and the rate never goes above 75%.",
+      "Classic taxes is a game option, on by default under the Classic rules. FreeCol's rules keep the FreeCol taxes. The rules table in the New Game window explains the difference."
+    ],
+    "fixed": [],
+    "changed": ["Games you have already started keep the FreeCol taxes."]
+  },
+  {
     "build": 28,
     "date": "2026-12-16",
     "new": [],
