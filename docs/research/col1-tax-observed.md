@@ -7,6 +7,11 @@ saves, and the save fields were located by diffing our own saves. The public
 record (manual, strategy guide, player reports) is in
 [col1-tax-public-sources.md](col1-tax-public-sources.md).
 
+Added 2026-12-17: the open questions below were later answered from the
+decompiled game, in [col1-tax-rule.md](col1-tax-rule.md). One finding here does
+not hold in general: the original does lower taxes, in conditions these games
+never reached.
+
 ## Setup
 
 - One origin save: Discoverer, England, Jamestown founded in 1494, saved in
