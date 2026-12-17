@@ -278,25 +278,88 @@
       #loading [data-loading-mark] image[data-ready] {
         opacity: 1;
       }
+      /*
+       * The progress bar: a map's scale bar, two rows of alternating blocks in a ruled frame, a tenth of the load to a
+       * block. The whole scale is drawn faint from the start and inked in up to --loaded (src/loading.ts), where a
+       * compass rose rides. The track is inset by half the rose, so that at either end it stays in line with the wordmark.
+       */
       #loading [data-loading-track] {
-        width: 100%;
-        height: 10px;
+        --gauge: 30px;
+        --rose: 50px;
         box-sizing: border-box;
-        border: 1px solid var(--line);
-        border-radius: 5px;
-        background: var(--box);
-        overflow: hidden;
+        width: calc(100% - var(--rose));
+        height: var(--gauge);
+        margin: calc((var(--rose) - var(--gauge)) / 2) 0;
+        padding: 2px;
+        border: 2px solid var(--menubar-ink);
       }
       #loading [data-loading-bar] {
         --loaded: 0%;
-        width: var(--loaded);
+        --block-a: var(--accent);
+        --block-b: var(--menubar-ink);
+        position: relative;
         height: 100%;
-        background: var(--accent);
-        transition: width 0.15s;
       }
-      #loading[data-state='failed'] [data-loading-bar] {
-        --loaded: 100%;
+      #loading [data-loading-bar]::before,
+      #loading [data-loading-bar]::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background:
+          repeating-linear-gradient(90deg, var(--block-a) 0 10%, var(--block-b) 0 20%) top / 100% 50% no-repeat,
+          repeating-linear-gradient(90deg, var(--block-b) 0 10%, var(--block-a) 0 20%) bottom / 100% 50% no-repeat;
+      }
+      #loading [data-loading-bar]::before {
+        --block-a: var(--page);
+        opacity: 0.25; /* not color-mix(): Firefox blurs a gradient's hard edges between mixed colours */
+      }
+      #loading [data-loading-bar]::after {
+        clip-path: inset(0 calc(100% - var(--loaded)) 0 0);
+        transition: clip-path 0.15s;
+      }
+      #loading [data-loading-rose] {
+        position: absolute;
+        z-index: var(--z-raise);
+        left: var(--loaded);
+        top: 50%;
+        width: var(--rose);
+        height: var(--rose);
+        margin: calc(var(--rose) / -2);
+        transition: left 0.15s;
+      }
+      #loading [data-loading-rose] circle {
+        fill: var(--menubar-ink);
+        stroke: var(--menubar);
+      }
+      #loading [data-loading-rose] path {
+        fill: var(--menubar);
+      }
+      /* The needle swings a little, as at sea: a transform alone, which the browser moves while the main thread is busy. */
+      #loading [data-loading-rose] svg {
+        display: block;
+        animation: loading-sway 5s ease-in-out infinite alternate;
+      }
+      @keyframes loading-sway {
+        from {
+          transform: rotate(-9deg);
+        }
+        to {
+          transform: rotate(9deg);
+        }
+      }
+      /* A failed load: the whole bar, however far it came (--loaded is set on the element, so no rule here can change it). */
+      #loading[data-state='failed'] [data-loading-bar]::after {
         background: var(--bad);
+        clip-path: none;
+      }
+      #loading[data-state='failed'] [data-loading-rose] {
+        display: none;
+      }
+      @media (max-width: 800px) {
+        #loading [data-loading-track] {
+          --gauge: 22px;
+          --rose: 38px;
+        }
       }
       #loading p {
         margin: 0;
@@ -320,8 +383,12 @@
       @media (prefers-reduced-motion: reduce) {
         #loading,
         #loading [data-loading-mark] image,
-        #loading [data-loading-bar] {
+        #loading [data-loading-bar]::after,
+        #loading [data-loading-rose] {
           transition: none;
+        }
+        #loading [data-loading-rose] svg {
+          animation: none;
         }
       }
     </style>
@@ -363,7 +430,18 @@
             />
           </svg>
         </div>
-        <div data-loading-track><div data-loading-bar></div></div>
+        <div data-loading-track>
+          <div data-loading-bar>
+            <div data-loading-rose>
+              <svg viewBox="-20 -20 40 40" aria-hidden="true">
+                <circle r="18.5" stroke-width="3" />
+                <circle r="14" stroke-width="0.7" />
+                <path d="M7.5-7.5 3.5 0 7.5 7.5 0 3.5-7.5 7.5-3.5 0-7.5-7.5 0-3.5Z" opacity="0.5" />
+                <path d="M0-16 3.4-3.4 16 0 3.4 3.4 0 16-3.4 3.4-16 0-3.4-3.4Z" />
+              </svg>
+            </div>
+          </div>
+        </div>
         <p data-loading-label aria-live="polite">Loading</p>
         <button type="button" data-loading-skip hidden>Play the current version</button>
         <p data-loading-build></p>
