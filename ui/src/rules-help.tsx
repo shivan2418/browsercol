@@ -2,8 +2,8 @@
 // rule sets differ, shown beside the choice. Every row names the option as the Game options tab labels it,
 // and was checked against the two specification.xml files in freecol/ (the FreeCol one only overrides
 // Classic) and against the Java that reads the option, not the option's description: the file and line that
-// decide each row are listed in the pull request of #326. Only what differs is here. The wording is ours:
-// FreeCol has no strings for it.
+// decide each row are listed in the pull request of #326. Only what differs is here, and then the rules of our own
+// that are off in both (#556). The wording is ours: FreeCol has no strings for it.
 import './rules-help.css';
 
 interface Row {
@@ -129,6 +129,19 @@ const SECTIONS: { title: string; rows: Row[] }[] = [
   },
 ];
 
+/** The rules both sets leave off, for the player to turn on under Game options. Checked against Monarch.java. */
+const EXTRAS: { what: string; does: string }[] = [
+  {
+    what: 'Classic taxes',
+    does:
+      'The King changes your tax as in the 1994 game: at fixed intervals, every 22 turns at first on Very Easy and ' +
+      'every 14 on Very Hard, and more often after 1600, 1700 and 1750. Most raises are 1 or 2 points and the ' +
+      'largest 8. Rebels and a full treasury bring larger ones. If your tax is high and your colonies are loyal, he ' +
+      'may lower it. It never goes above 75%. You can still refuse a raise and have goods boycotted. With this off, ' +
+      'he raises and lowers taxes at random.',
+  },
+];
+
 /** The summary, for a popover beside the Rules choice. */
 export function RulesHelp() {
   return (
@@ -167,6 +180,21 @@ export function RulesHelp() {
             ))}
           </tbody>
         ))}
+        <tbody data-rules-extras>
+          <tr className="rules-help-theme">
+            <th colSpan={3} scope="colgroup">
+              Off in both, yours to turn on
+            </th>
+          </tr>
+          {EXTRAS.map((r) => (
+            <tr key={r.what}>
+              <th scope="row" className="rules-help-what">
+                {r.what}
+              </th>
+              <td colSpan={2}>{r.does}</td>
+            </tr>
+          ))}
+        </tbody>
       </table>
       <p className="quiet">
         Every game option can still be changed for a game under Game options, so these are only starting points.
