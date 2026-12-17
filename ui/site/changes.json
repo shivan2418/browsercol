@@ -1,5 +1,20 @@
 [
   {
+    "build": 28,
+    "date": "2026-12-16",
+    "new": [],
+    "fixed": [
+      "The game no longer refreshes by itself while you set up or start a new game.",
+      "Pressing Restart to get a new version no longer sometimes does nothing."
+    ],
+    "changed": [
+      "When there's a new version, the game updates before it opens. You wait on the loading screen until the update is done, unless you press \"Play the current version\" to skip it for now.",
+      "Updates download less, because files that haven't changed are reused.",
+      "The New Game window opens over the title screen's map.",
+      "The loading bar is thicker, with a compass that shows how far it has got."
+    ]
+  },
+  {
     "build": 27,
     "date": "2026-12-16",
     "new": [
