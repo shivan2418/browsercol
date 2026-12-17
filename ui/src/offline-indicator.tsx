@@ -1,6 +1,6 @@
 // The word on the offline copy (#296): "Saving for offline 45%", then "Ready offline", with a tooltip saying what it
 // is; in the menu bar in a game, and in the start screen's corner under the Beta tag, as the copy is mostly saved
-// while the player is there. The title screen draws it as a ring in its map's compass instead (OfflineRing). Nothing shows without a worker (a dev server) or when the player turned it off.
+// while the player is there. The title and start screens draw it as a ring in their map's compass instead (OfflineRing). Nothing shows without a worker (a dev server) or when the player turned it off.
 import { useSyncExternalStore } from 'react';
 import { Tip } from './controls';
 import { describeOffline, offlineStatus, type OfflineProgress } from './offline-status';

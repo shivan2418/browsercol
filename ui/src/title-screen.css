@@ -1,6 +1,6 @@
 /*
- * The title screen (title-screen.tsx), over its backdrop (title-backdrop.css): the main menu on the map's open ocean,
- * and the offline copy's ring in its compass. The colours are the map's own inks and stay the same in the dark theme, as the art does.
+ * The title screen (title-screen.tsx), over its backdrop (title-backdrop.css): the main menu on the map's open ocean.
+ * The colours are the map's own inks and stay the same in the dark theme, as the art does.
  */
 @layer components {
   :root {
@@ -11,79 +11,11 @@
     --title-note-bg: rgb(239 226 191 / 92%);
     --title-note-ink: #3b2410;
     --title-foot-bg: rgb(0 0 0 / 55%);
-    --title-ring-ink: #3b2410;
-    --title-ring-track: rgb(59 36 16 / 18%);
-    --title-ring-failed: #8b2a1a;
   }
   /* It is also .start (start-window.css), the page's start-screen layer: placed, centred and over the page as that. */
   .start.title-screen {
     overflow-y: auto;
     background: var(--title-edge);
-  }
-  /* The compass's centre is at x 1178, y 565 of the picture; its inner circle has a radius of 26. */
-  .offline-ring {
-    position: absolute;
-    top: calc(565% / 768 * 100);
-    left: calc(1178.5% / 1376 * 100);
-    /* The hover target is the compass's middle, twice the ring's size, so the tooltip is easy to find. */
-    display: grid;
-    place-items: center;
-    width: calc(100% / 1376 * 100);
-    aspect-ratio: 1;
-    translate: -50% -50%;
-    border-radius: 50%;
-    cursor: help;
-  }
-  .offline-ring svg {
-    display: block;
-    width: 50%;
-    height: 50%;
-    rotate: -90deg;
-    fill: none;
-    stroke-linecap: round;
-  }
-  .offline-ring .track {
-    stroke: var(--title-ring-track);
-    stroke-width: 12;
-  }
-  .offline-ring .arc {
-    stroke: var(--title-ring-ink);
-    stroke-width: 12;
-    transition: stroke-dasharray 0.4s;
-  }
-  .offline-ring .mark {
-    rotate: 90deg;
-    transform-origin: 50px 50px;
-    stroke: var(--title-ring-ink);
-    stroke-width: 9;
-    stroke-linejoin: round;
-  }
-  .offline-ring .percent {
-    rotate: 90deg;
-    transform-origin: 50px 50px;
-    fill: var(--title-ring-ink);
-    stroke: none;
-    font: 700 26px var(--font);
-    text-anchor: middle;
-    dominant-baseline: central;
-  }
-  .offline-ring[data-offline='saving'] .arc,
-  .offline-ring[data-offline='updating'] .arc {
-    animation: offline-ring-breathe 1.6s ease-in-out infinite alternate;
-  }
-  .offline-ring[data-offline='failed'] .mark {
-    stroke: var(--title-ring-failed);
-  }
-  @keyframes offline-ring-breathe {
-    to {
-      opacity: 0.55;
-    }
-  }
-  /* A window too narrow shows the map's middle only, without the compass: the corner's words say it there. */
-  @media (aspect-ratio < 3/2) {
-    .offline-ring {
-      display: none;
-    }
   }
   .title-menu {
     position: relative;

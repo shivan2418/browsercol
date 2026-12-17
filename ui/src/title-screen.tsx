@@ -9,7 +9,6 @@ import { HomeScreenHint, IosSavesWarning } from './ios-notes';
 import { OpenDialog, OpenFile } from './save-picker';
 import { isBackgroundSave, type SaveMeta } from './saves';
 import { useCoverage } from './coverage';
-import { OfflineRing } from './offline-indicator';
 import { TitleBackdrop } from './title-backdrop';
 import './title-screen.css';
 
@@ -64,9 +63,7 @@ export function TitleScreen({
   const load = saves.length > 0 ? () => setSavesShown(true) : openFile;
   return (
     <div className="start title-screen" data-testid="title">
-      <TitleBackdrop heading>
-        <OfflineRing />
-      </TitleBackdrop>
+      <TitleBackdrop heading />
       <div className="title-menu">
         <nav aria-label="Main menu">
           <button type="button" data-new-game autoFocus onClick={choose(newGame)}>
