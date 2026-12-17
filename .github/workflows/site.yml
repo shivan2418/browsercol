@@ -60,6 +60,7 @@ jobs:
       # The highest build-N released, read now that this run has its turn. Not GitHub's "latest" release, which
       # just after a release is made can still name the build before it (#501).
       - name: The newest build's game
+        id: newest
         env:
           GH_TOKEN: ${{ github.token }}
           AT_LEAST: ${{ inputs.at-least }}
@@ -80,6 +81,21 @@ jobs:
           mkdir dist
           tar -C dist -xzf play.tar.gz
           echo "The landing page of $(git rev-parse --short HEAD) around the game of $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # Pages lets its CDN and browsers keep the page for 10 minutes, so just after a deploy some players still get the
+      # page of the build before, which asks for that build's scripts by their hashed names. Without them it never
+      # starts (#568). Only the folders whose files are named for their contents, so nothing of the newest build changes.
+      - name: The hashed files of the build before
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEWEST: ${{ steps.newest.outputs.tag }}
+        run: |
+          previous=$(tools/newest-build.sh "$NEWEST")
+          if [ -z "$previous" ]; then echo "No build before $NEWEST."; exit 0; fi
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern play.tar.gz --output previous.tar.gz
+          tar -C dist --skip-old-files -xzf previous.tar.gz play/assets play/packs
+          echo "With the hashed files of $previous, for pages still cached" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: The landing page around it
         # In the dev image: build-changes.ts is TypeScript, which its Node runs. GOATCOUNTER_URL, a repository

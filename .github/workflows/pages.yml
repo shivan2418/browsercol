@@ -101,8 +101,9 @@ jobs:
           name: play
       # The deploy can report success and leave the site on the last build (build 8, deployed from a re-run),
       # and the smoke below passes on any build. Each build's index.html names its own hashed script, so the live
-      # one matches this build's only once this game is what Pages serves. The query skips the CDN's cache. The
-      # script's name is compared, not the whole page, which the Site workflow adds the view counter to.
+      # one matches this build's only once this game is what Pages serves. The CDN can hold the old page for up to
+      # 10 minutes, whatever the query (#568), so this waits that long. The script's name is compared, not the whole
+      # page, which the Site workflow adds the view counter to.
       - name: The live game is this build
         run: |
           tar -xzf play.tar.gz play/index.html
