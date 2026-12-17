@@ -1,7 +1,9 @@
 # Colonization (1994): the tax rule, and our classic taxes option
 
 Written 2026-12-17 for #556. This is the rule behind the game option
-"Classic taxes" (`model.option.classicTaxes`).
+"Classic taxes" (`model.option.classicTaxes`). It is on by default under the
+Classic rules and off under FreeCol's. A game saved before the option existed
+keeps FreeCol's random taxes.
 
 **Source.** The numbers come from the decompiled DOS game (GOG v2.0.0.5,
 `VICEROY.EXE`, routines 47f0:5be8 and 47f0:3dc8), read in the owner's separate

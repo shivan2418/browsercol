@@ -141,6 +141,8 @@
                        defaultValue="true"/>
         <!-- Does the REF "teleport" to its first target or sail in. -->
         <booleanOption id="model.option.teleportREF" defaultValue="false"/>
+        <!-- The monarch changes taxes at random, not on Col1's clock. -->
+        <booleanOption id="model.option.classicTaxes" defaultValue="false"/>
       </optionGroup>
       <optionGroup id="gameOptions.colony">
         <!-- Is colony bell accumulation capped when 100% rebels achieved? -->

@@ -49,6 +49,12 @@ test('the game options and the map generator options are all there', () => {
   expect([...map.keys()]).toEqual([...leaves(classic.groups.mapGenerator()!).keys()]);
 });
 
+test('Classic taxes are on under Classic and off under FreeCol (#556)', () => {
+  const taxes = (o: typeof classic) => leaves(o.groups.game()!).get('model.option.classicTaxes')?.value;
+  expect(taxes(classic)).toBe(true);
+  expect(taxes(freecol)).toBe(false);
+});
+
 test('a changed option on the FreeCol rules is sent to the Engine in the preset', () => {
   const started: StartChoice[] = [];
   render(<StartScreen options={freecol} start={(c) => started.push(c)} rules="freecol" />);

@@ -4725,7 +4725,7 @@
              fixed clock, up to 75%. Replaces the random tax changes and
              the maximumTax and taxAdjustment difficulty options. -->
         <booleanOption id="model.option.classicTaxes"
-                       defaultValue="false"/>
+                       defaultValue="true"/>
       </optionGroup>
       <optionGroup id="gameOptions.colony">
         <!-- Is colony bell accumulation capped when 100% rebels achieved? -->

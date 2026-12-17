@@ -81,7 +81,7 @@ class ClassicTaxTest {
         server.startGame("classic", GamePreset.parse("{\"difficulty\":\"model.difficulty." + level + "\","
             + "\"nation\":\"model.nation.dutch\",\"seed\":1,\"options\":{"
             + "\"model.option.mapWidth\":40,\"model.option.mapHeight\":60,"
-            + (classic ? "\"model.option.classicTaxes\":true," : "")
+            + "\"model.option.classicTaxes\":" + classic + ","
             + "\"model.option.fogOfWar\":false}}"));
         assertTrue(client.startGame(0), "login");
         FirstTurn.await(ourTurn);

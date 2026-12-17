@@ -577,8 +577,6 @@ test('a ? beside Rules opens a summary of what the rule sets change, and closes 
     'FreeCol',
   ]);
   expect(summary()!.textContent).toContain('Game options');
-  // A rule that is off in both sets is named as the Game options tab labels it (#556).
-  expect(summary()!.querySelector('[data-rules-extras]')!.textContent).toContain('Classic taxes');
   // Escape.
   fireEvent.keyDown(window, { key: 'Escape' });
   await waitFor(() => expect(summary()).toBeNull());
