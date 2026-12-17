@@ -1,0 +1,43 @@
+/*
+ * The backdrop of the title screen and the start screen (title-backdrop.tsx): the parchment map covers the page, the
+ * wordmark in its top cartouche. The map looks the same in every theme.
+ */
+@layer components {
+  :root {
+    --title-edge: #1b1b1b; /* The dark round the map's burnt edges, for the page past them */
+  }
+  .title-backdrop {
+    position: absolute;
+    inset: 0;
+    container-type: size;
+    overflow: hidden;
+    background: var(--title-edge);
+  }
+  /*
+   * The map at its own shape (1376 x 768), as large as covers the page and centred: what is placed on it is placed
+   * in its picture's coordinates, as percentages.
+   */
+  .title-art {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100cqw, 100cqh * 1376 / 768);
+    height: max(100cqh, 100cqw * 768 / 1376);
+    translate: -50% -50%;
+    background: url('./title-map.webp') center / 100% 100% no-repeat;
+  }
+  /* The cartouche's inside is x 568 to 808, y 71 to 118 of the picture. */
+  .title-name {
+    position: absolute;
+    top: calc(94.5% / 768 * 100);
+    left: 50%;
+    width: calc(200% / 1376 * 100);
+    margin: 0;
+    translate: -50% -50%;
+  }
+  .title-name img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}

@@ -4,13 +4,13 @@
 // closes the tab where the browser lets a page do that. Hooks for tests and the browser scripts: [data-new-game],
 // [data-continue], [data-open-saves], [data-title-options] and [data-quit].
 import { useState, type ReactNode } from 'react';
-import wordmark from '../brand/wordmark.svg';
 import { SourceLinks, CreditsDialog } from './credits';
 import { HomeScreenHint, IosSavesWarning } from './ios-notes';
 import { OpenDialog, OpenFile } from './save-picker';
 import { isBackgroundSave, type SaveMeta } from './saves';
 import { useCoverage } from './coverage';
 import { OfflineRing } from './offline-indicator';
+import { TitleBackdrop } from './title-backdrop';
 import './title-screen.css';
 
 /** What Quit does: close the tab. A browser closes only a tab a script opened, so the page may stay. */
@@ -64,15 +64,9 @@ export function TitleScreen({
   const load = saves.length > 0 ? () => setSavesShown(true) : openFile;
   return (
     <div className="start title-screen" data-testid="title">
-      {/* The map, sized as the page's cover: the wordmark sits in its top cartouche whatever the window's shape. */}
-      <div className="title-backdrop">
-        <div className="title-art">
-          <h1>
-            <img src={wordmark} alt="BrowserCol" />
-          </h1>
-          <OfflineRing />
-        </div>
-      </div>
+      <TitleBackdrop heading>
+        <OfflineRing />
+      </TitleBackdrop>
       <div className="title-menu">
         <nav aria-label="Main menu">
           <button type="button" data-new-game autoFocus onClick={choose(newGame)}>

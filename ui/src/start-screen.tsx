@@ -26,6 +26,7 @@ import { leaves, sameValue, type OptionGroup, type OptionValue } from './options
 import { ReportContext, ReportPanel, startColopediaAt, type ReportActions } from './reports';
 import { levelFile, loadDefaults, readLevelFile, saveDefaults } from './start-options';
 import { ADVANTAGES, MAPS, type Advantages, type StartChoice, type StartOptions } from './start';
+import { TitleBackdrop } from './title-backdrop';
 import type { ReportView } from './webgui';
 import { coverageHitMethod, useCoverage } from './coverage';
 import './start-window.css';
@@ -494,7 +495,8 @@ export function StartScreen({
       : []),
   ];
   return (
-    <div className="start" data-testid="start">
+    <div className="start setup-screen" data-testid="start">
+      <TitleBackdrop />
       <form
         className="start-window new-game"
         onSubmit={(e) => {

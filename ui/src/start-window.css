@@ -141,6 +141,10 @@
    * The new game window (issue 311): wide, with what most players change in three columns and the rarely
    * changed settings in a row of disclosures under them, so nothing usual needs a scroll at 1280x800.
    */
+  /* Over the title screen's map (title-backdrop.tsx), which is placed and would else cover it. */
+  .setup-screen > .start-window {
+    position: relative;
+  }
   .start-window.new-game {
     width: min(78em, 96vw);
     max-height: 94vh;
