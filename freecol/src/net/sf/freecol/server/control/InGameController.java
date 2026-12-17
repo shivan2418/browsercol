@@ -627,6 +627,104 @@ public final class InGameController extends Controller {
      */
 
     /**
+     * Ask a player to accept a tax raise, or have some goods boycotted.
+     *
+     * @param serverPlayer The {@code ServerPlayer} whose tax is rising.
+     * @param action The monarch action.
+     * @param template The message, complete but for the tax and the goods.
+     * @param tax The new tax rate.
+     * @param goods The {@code Goods} for a goods party.
+     * @param cs A {@code ChangeSet} to update.
+     */
+    private void csOfferTaxRaise(ServerPlayer serverPlayer,
+                                 MonarchAction action, StringTemplate template,
+                                 int tax, Goods goods, ChangeSet cs) {
+        template = template
+            .addStringTemplate("%goods%", goods.getType().getLabel())
+            .addAmount("%amount%", tax);
+        cs.add(See.only(serverPlayer),
+               new MonarchActionMessage(action, template,
+                                        serverPlayer.getNationId())
+                   .setTax(tax));
+        new MonarchSession(serverPlayer, action, tax, goods).register();
+    }
+
+    /**
+     * Lower the tax of a player, and tell them.
+     *
+     * @param serverPlayer The {@code ServerPlayer} whose tax is falling.
+     * @param action The monarch action.
+     * @param tax The new tax rate.
+     * @param cs A {@code ChangeSet} to update.
+     */
+    private void csLowerTax(ServerPlayer serverPlayer, MonarchAction action,
+                            int tax, ChangeSet cs) {
+        final int oldTax = serverPlayer.getTax();
+        serverPlayer.csSetTax(tax, cs);
+        StringTemplate template = StringTemplate.template(action.getTextKey())
+            .addAmount("%difference%", oldTax - tax)
+            .addAmount("%newTax%", tax);
+        if (action == MonarchAction.LOWER_TAX_WAR) {
+            template = template.add("%nation%",
+                Nation.getRandomNonPlayerNationNameKey(getGame(), random));
+        } else {
+            template = template.addAmount("%number%",
+                randomInt(logger, "Lower tax reason", random, 5));
+        }
+        cs.add(See.only(serverPlayer),
+               new MonarchActionMessage(action, template,
+                                        serverPlayer.getNationId()));
+    }
+
+    /**
+     * Perform a classic tax change (GameOptions.CLASSIC_TAXES).
+     *
+     * The size of a raise decides the reason the monarch gives, as in
+     * Colonization (1994): a wedding, a war, a Navigation Act or a Stamp Act.
+     *
+     * @param serverPlayer The {@code ServerPlayer} being acted upon.
+     * @param change The change in percentage points, not zero.
+     * @param cs A {@code ChangeSet} to update.
+     */
+    private void csClassicTax(ServerPlayer serverPlayer, int change,
+                              ChangeSet cs) {
+        final int tax = serverPlayer.getTax() + change;
+        logger.finest("Classic tax change: " + change);
+        if (change < 0) {
+            csLowerTax(serverPlayer, MonarchAction.LOWER_TAX_WAR, tax, cs);
+            return;
+        }
+
+        final Goods goods = serverPlayer.getMostValuableGoods();
+        if (goods == null) { // Nothing to boycott, so there is no choice
+            serverPlayer.csSetTax(tax, cs);
+            cs.add(See.only(serverPlayer),
+                   new MonarchActionMessage(MonarchAction.FORCE_TAX,
+                       StringTemplate.template("model.monarch.action.raiseTaxNoGoods.text")
+                           .addAmount("%difference%", change)
+                           .addAmount("%amount%", tax),
+                       serverPlayer.getNationId()));
+            return;
+        }
+
+        MonarchAction action = MonarchAction.RAISE_TAX_ACT;
+        StringTemplate template;
+        if (change == 1) {
+            template = StringTemplate.template("model.monarch.action.raiseTaxWedding.text");
+        } else if (change == 2) {
+            action = MonarchAction.RAISE_TAX_WAR;
+            template = StringTemplate.template(action.getTextKey())
+                .add("%nation%",
+                    Nation.getRandomNonPlayerNationNameKey(getGame(), random));
+        } else {
+            template = StringTemplate.template(action.getTextKey())
+                .addAmount("%number%", (change < 5) ? 0 : 5) // Navigation, Stamp
+                .addName("%newWorld%", serverPlayer.getNewLandName());
+        }
+        csOfferTaxRaise(serverPlayer, action, template, tax, goods, cs);
+    }
+
+    /**
      * Performs a monarch action.
      *
      * Note that CHANGE_LATE is used so that these actions follow
@@ -658,9 +756,7 @@ public final class InGameController extends Controller {
                 logger.finest("Ignoring tax raise, no goods to boycott.");
                 break;
             }
-            template = StringTemplate.template(messageId)
-                .addStringTemplate("%goods%", goods.getType().getLabel())
-                .addAmount("%amount%", taxRaise);
+            template = StringTemplate.template(messageId);
             if (action == MonarchAction.RAISE_TAX_WAR) {
                 template = template.add("%nation%",
                     Nation.getRandomNonPlayerNationNameKey(game, random));
@@ -669,27 +765,10 @@ public final class InGameController extends Controller {
                     randomInt(logger, "Tax act goods", random, 6))
                     .addName("%newWorld%", serverPlayer.getNewLandName());
             }
-            cs.add(See.only(serverPlayer),
-                   new MonarchActionMessage(action, template, monarchKey)
-                       .setTax(taxRaise));
-            new MonarchSession(serverPlayer, action, taxRaise, goods).register();
+            csOfferTaxRaise(serverPlayer, action, template, taxRaise, goods, cs);
             break;
         case LOWER_TAX_WAR: case LOWER_TAX_OTHER:
-            int oldTax = serverPlayer.getTax();
-            int taxLower = monarch.lowerTax(random);
-            serverPlayer.csSetTax(taxLower, cs);
-            template = StringTemplate.template(messageId)
-                .addAmount("%difference%", oldTax - taxLower)
-                .addAmount("%newTax%", taxLower);
-            if (action == MonarchAction.LOWER_TAX_WAR) {
-                template = template.add("%nation%",
-                    Nation.getRandomNonPlayerNationNameKey(game, random));
-            } else {
-                template = template.addAmount("%number%",
-                    randomInt(logger, "Lower tax reason", random, 5));
-            }
-            cs.add(See.only(serverPlayer),
-                   new MonarchActionMessage(action, template, monarchKey));
+            csLowerTax(serverPlayer, action, monarch.lowerTax(random), cs);
             break;
         case WAIVE_TAX:
             cs.add(See.only(serverPlayer),
@@ -2175,9 +2254,14 @@ public final class InGameController extends Controller {
                     debugMonarchPlayer = null;
                     logger.finest("Debug monarch action: " + action);
                 } else if (monarch != null) {
-                    action = RandomChoice.getWeightedRandom(logger,
-                            "Choose monarch action",
-                        monarch.getActionChoices(), random);
+                    final int change = monarch.rollClassicTax(random);
+                    if (change != 0) {
+                        csClassicTax(current, change, cs);
+                    } else {
+                        action = RandomChoice.getWeightedRandom(logger,
+                                "Choose monarch action",
+                            monarch.getActionChoices(), random);
+                    }
                 }
                 if (action != null) {
                     if (monarch.actionIsValid(action)) {

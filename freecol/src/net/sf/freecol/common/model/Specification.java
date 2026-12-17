@@ -3083,6 +3083,11 @@ public final class Specification implements OptionContainer {
         // end @compat 1.1.0
         
         // SAVEGAME_VERSION == 14
+        // BrowserCol: saves from before the classic tax rule (#556)
+        ret |= checkOp(GameOptions.CLASSIC_TAXES,
+                       GameOptions.GAMEOPTIONS_MAP,
+                       Boolean.FALSE, BooleanOption.class);
+
         return ret;
     }
 

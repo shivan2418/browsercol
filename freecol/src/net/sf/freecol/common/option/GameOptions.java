@@ -400,6 +400,14 @@ public class GameOptions {
         = "model.option.settlementNumber";
 
 
+    /**
+     * Does the monarch change taxes as in Colonization (1994), on a fixed
+     * clock, rather than at random?
+     */
+    public static final String CLASSIC_TAXES
+        = "model.option.classicTaxes";
+
+
     /** Monarch (difficulty) group. */
     public static final String DIFFICULTY_MONARCH
         = "model.difficulty.monarch";

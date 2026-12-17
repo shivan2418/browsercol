@@ -20,7 +20,9 @@
 package net.sf.freecol.common.model;
 
 import static net.sf.freecol.common.model.Constants.INFINITY;
+import static net.sf.freecol.common.util.CollectionUtils.count;
 import static net.sf.freecol.common.util.CollectionUtils.first;
+import static net.sf.freecol.common.util.CollectionUtils.sum;
 import static net.sf.freecol.common.util.CollectionUtils.transform;
 import static net.sf.freecol.common.util.RandomUtils.getRandomMember;
 import static net.sf.freecol.common.util.RandomUtils.randomDouble;
@@ -109,6 +111,18 @@ public final class Monarch extends FreeColGameObject implements Named {
      */
     public static final int MINIMUM_TAX_RATE = 20;
 
+    // The classic tax rule (GameOptions.CLASSIC_TAXES), with the numbers of
+    // Colonization (1994): docs/research/col1-tax-rule.md.
+
+    /** The highest classic tax rate, at every difficulty level. */
+    private static final int CLASSIC_TAX_MAXIMUM = 75;
+
+    /** The first turn, counted from 0, with a classic tax change. */
+    private static final int CLASSIC_TAX_FIRST_TURN = 30;
+
+    /** The weddings the kings celebrate with a classic tax raise, in all. */
+    private static final int CLASSIC_TAX_WEDDINGS = 30;
+
 
     /** The player of this monarch. */
     private Player player;
@@ -118,6 +132,9 @@ public final class Monarch extends FreeColGameObject implements Named {
 
     /** Whether displeasure has been incurred. */
     private boolean displeasure = false;
+
+    /** The weddings celebrated with a classic tax raise. */
+    private int weddings = 0;
 
     /**
      * The Royal Expeditionary Force, which the Monarch will send to
@@ -290,12 +307,22 @@ public final class Monarch extends FreeColGameObject implements Named {
 
 
     /**
+     * Does this game use the classic tax rule?
+     *
+     * @return True if taxes change as in Colonization (1994).
+     */
+    private boolean hasClassicTaxes() {
+        return getSpecification().getBoolean(GameOptions.CLASSIC_TAXES);
+    }
+
+    /**
      * Gets the maximum tax rate in this game.
      *
      * @return The maximum tax rate in the game.
      */
     private int taxMaximum() {
-        return getSpecification().getInteger(GameOptions.MAXIMUM_TAX);
+        return (hasClassicTaxes()) ? CLASSIC_TAX_MAXIMUM
+            : getSpecification().getInteger(GameOptions.MAXIMUM_TAX);
     }
 
     /**
@@ -438,10 +465,20 @@ public final class Monarch extends FreeColGameObject implements Named {
         // The more time has passed, the less likely the monarch will
         // do nothing.
         addIfValid(choices, MonarchAction.NO_ACTION, Math.max(200 - turn, 100));
-        addIfValid(choices, MonarchAction.RAISE_TAX_ACT, 5 + dx);
-        addIfValid(choices, MonarchAction.RAISE_TAX_WAR, 5 + dx);
-        addIfValid(choices, MonarchAction.LOWER_TAX_WAR, 5 - dx);
-        addIfValid(choices, MonarchAction.LOWER_TAX_OTHER, 5 - dx);
+        List<RandomChoice<MonarchAction>> taxes = new ArrayList<>();
+        addIfValid(taxes, MonarchAction.RAISE_TAX_ACT, 5 + dx);
+        addIfValid(taxes, MonarchAction.RAISE_TAX_WAR, 5 + dx);
+        addIfValid(taxes, MonarchAction.LOWER_TAX_WAR, 5 - dx);
+        addIfValid(taxes, MonarchAction.LOWER_TAX_OTHER, 5 - dx);
+        if (hasClassicTaxes()) {
+            // Classic taxes have their own clock (rollClassicTax).  Do
+            // nothing instead, so the other actions stay as likely as ever.
+            for (RandomChoice<MonarchAction> c : taxes) {
+                addIfValid(choices, MonarchAction.NO_ACTION, c.getProbability());
+            }
+        } else {
+            choices.addAll(taxes);
+        }
         addIfValid(choices, MonarchAction.ADD_TO_REF, 10 + dx);
         addIfValid(choices, MonarchAction.DECLARE_PEACE, 6 - dx);
         addIfValid(choices, MonarchAction.DECLARE_WAR, 5 + dx);
@@ -469,6 +506,84 @@ public final class Monarch extends FreeColGameObject implements Named {
         if (actionIsValid(action)) {
             choices.add(new RandomChoice<>(action, weight));
         }
+    }
+
+    /**
+     * Gets the number of turns between classic tax changes.
+     *
+     * @param year The current year.
+     * @return The number of turns.
+     */
+    private int getClassicTaxInterval(int year) {
+        final int interval = (year > 1750) ? 9
+            : (year > 1700) ? 12
+            : (year > 1600) ? 15
+            : 18;
+        if (player.isAI()) return interval;
+        // The five levels have meddling 0-4; a custom level can go higher.
+        final int level = Math.max(0, Math.min(4,
+                getSpecification().getInteger(GameOptions.MONARCH_MEDDLING)));
+        return interval - 2 * (level - 2);
+    }
+
+    /**
+     * Is a classic tax change due this turn?
+     *
+     * @return True if the classic tax clock strikes.
+     */
+    private boolean isClassicTaxDue() {
+        if (!hasClassicTaxes()
+            || !player.hasSettlements()
+            || player.getPlayerType() != PlayerType.COLONIAL) return false;
+        final Turn turn = getGame().getTurn();
+        final int elapsed = turn.getNumber() - 1; // the original counts from 0
+        return elapsed >= CLASSIC_TAX_FIRST_TURN
+            && elapsed % getClassicTaxInterval(turn.getYear()) == 0;
+    }
+
+    /**
+     * Roll this turn's classic tax change, if one is due.
+     *
+     * Rebels, gold, colonists and time push the roll up, towards large
+     * raises.  The tax already paid pushes it down, towards a cut.
+     *
+     * @param random The {@code Random} number source to use.
+     * @return The change in percentage points, negative for a cut, or zero
+     *     if the tax does not change this turn.
+     */
+    public int rollClassicTax(Random random) {
+        if (!isClassicTaxDue()) return 0;
+        final int tax = player.getTax();
+        final int roll = 1 + randomInt(logger, "Classic tax", random, 1000)
+            + 5 * (2 * player.getSoL() - tax)
+            + player.getGold() / 100
+            + count(player.getUnits(), Unit::isPerson)
+            + (getGame().getTurn().getNumber() - 1) / 30;
+        final int change;
+        if (roll < 100) {
+            change = -(2 + randomInt(logger, "Classic tax cut", random, 4));
+        } else if (roll < 650 && countWeddings() < CLASSIC_TAX_WEDDINGS) {
+            this.weddings++;
+            change = 1;
+        } else if (roll < 950) {
+            change = 2;
+        } else if (roll < 1100) {
+            change = 3 + randomInt(logger, "Classic tax raise", random, 2);
+        } else {
+            change = 5 + randomInt(logger, "Classic tax raise", random, 4);
+        }
+        return Math.max(0, Math.min(tax + change, taxMaximum())) - tax;
+    }
+
+    /**
+     * Count the weddings celebrated with a classic tax raise.  The original
+     * keeps one count for all the nations.
+     *
+     * @return The number of weddings.
+     */
+    private int countWeddings() {
+        return sum(getGame().getPlayerList(p -> p.getMonarch() != null),
+                   p -> p.getMonarch().weddings);
     }
 
     /**
@@ -839,6 +954,7 @@ public final class Monarch extends FreeColGameObject implements Named {
         this.player = game.updateRef(o.getPlayer());
         this.supportSea = o.getSupportSea();
         this.displeasure = o.getDispleasure();
+        this.weddings = o.weddings;
         this.expeditionaryForce = o.getExpeditionaryForce();
         this.interventionForce = o.getInterventionForce();
         return true;
@@ -852,6 +968,7 @@ public final class Monarch extends FreeColGameObject implements Named {
     private static final String INTERVENTION_FORCE_TAG = "interventionForce";
     private static final String PLAYER_TAG = "player";
     private static final String SUPPORT_SEA_TAG = "supportSea";
+    private static final String WEDDINGS_TAG = "weddings";
     // @compat 0.11.5
     private static final String MERCENARY_FORCE_TAG = "mercenaryForce";
     // end @compat 0.11.5
@@ -871,6 +988,8 @@ public final class Monarch extends FreeColGameObject implements Named {
             xw.writeAttribute(SUPPORT_SEA_TAG, this.supportSea);
 
             xw.writeAttribute(DISPLEASURE_TAG, this.displeasure);
+
+            if (this.weddings > 0) xw.writeAttribute(WEDDINGS_TAG, this.weddings);
         }
     }
 
@@ -902,6 +1021,8 @@ public final class Monarch extends FreeColGameObject implements Named {
         this.supportSea = xr.getAttribute(SUPPORT_SEA_TAG, false);
 
         this.displeasure = xr.getAttribute(DISPLEASURE_TAG, false);
+
+        this.weddings = xr.getAttribute(WEDDINGS_TAG, 0);
     }
 
     /**

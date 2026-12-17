@@ -4721,6 +4721,11 @@
              amounts are respected. -->
         <booleanOption id="model.option.enhancedTradeRoutes"
                        defaultValue="false"/>
+        <!-- The monarch changes taxes as in Colonization (1994): on a
+             fixed clock, up to 75%. Replaces the random tax changes and
+             the maximumTax and taxAdjustment difficulty options. -->
+        <booleanOption id="model.option.classicTaxes"
+                       defaultValue="false"/>
       </optionGroup>
       <optionGroup id="gameOptions.colony">
         <!-- Is colony bell accumulation capped when 100% rebels achieved? -->
