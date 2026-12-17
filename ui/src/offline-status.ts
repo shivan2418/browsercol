@@ -58,8 +58,10 @@ export class OfflineStatus {
 
   /** Take a message from a worker; `controlled` is whether the browser has a copy already (a new build saving). */
   receive(data: unknown, controlled: boolean) {
-    const m = data as { type?: string; state?: string; bytes?: number; totalBytes?: number };
+    const m = data as { type?: string; state?: string; bytes?: number; totalBytes?: number; own?: boolean };
     if (!m || m.type !== 'offline-progress' || this.progress.state === 'off') return;
+    // The copy of the build that runs the page is still coming in: there is no whole one to fall back on.
+    if (m.own) controlled = false;
     const bytes = m.bytes ?? 0;
     const totalBytes = m.totalBytes ?? 0;
     const state: OfflineState =

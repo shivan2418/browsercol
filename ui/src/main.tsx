@@ -168,7 +168,7 @@ import { mobileNotice } from './mobile-notice';
 import { loadModule } from './teavm';
 import { timingOn } from './timing';
 import { applyTheme } from './theme';
-import { registerServiceWorker, removeServiceWorker, syncThemeColor } from './install';
+import { registerServiceWorker, removeServiceWorker, syncThemeColor, updateFirst } from './install';
 import { OfflineIndicator } from './offline-indicator';
 import { offlineStatus } from './offline-status';
 import { audioLink, offlineAudio } from './offline-audio';
@@ -992,9 +992,9 @@ const currentMenus = (): Menu[] => {
 const menuRoot = createRoot(document.getElementById('menubar')!);
 // Tab goes round the page's buttons rather than out to the browser's address bar.
 keepTabOnPage();
-// The installed app plays offline (#296): a new build waiting takes over at once on the start screen, and is offered
-// as a Restart in a game, never forced on one. Registered once the page has loaded, so the worker's downloads come
-// after the page's own. entry.ts imports this module, so the page has usually loaded already.
+// The installed app plays offline (#296). A new build is taken as the game opens, under the loading screen (run()); one
+// found later is offered as a Restart, never forced on the player. Registered once the page has loaded, so the
+// worker's downloads come after the page's own. entry.ts imports this module, so the page has usually loaded already.
 const registerWorker = () => {
   // The player turned offline play off: no worker, and the copy a worker saved goes.
   if (!prefs.offline) {
@@ -1004,21 +1004,30 @@ const registerWorker = () => {
   }
   // Before registering, so the install's first progress message is heard (the menu bar's "Saving for offline").
   if (import.meta.env.PROD && 'serviceWorker' in navigator) offlineStatus.attach(navigator.serviceWorker);
-  void registerServiceWorker(
-    (restart) => {
-      const host = document.createElement('div');
-      document.body.append(host);
-      createRoot(host).render(<UpdatePrompt onRestart={restart} />);
-    },
-    undefined,
-    () => gameStarted,
-  );
+  void registerServiceWorker((restart) => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    createRoot(host).render(<UpdatePrompt onRestart={restart} />);
+  });
   // A player who chose the music offline gets it into each new build's cache too (#505).
   offlineAudio.want(prefs.offlineAudio);
   offlineAudio.attach(audioLink());
 };
-if (document.readyState === 'complete') registerWorker();
-else window.addEventListener('load', registerWorker, { once: true });
+/** Take a new build before the player has started anything; the page goes on once this resolves. */
+async function latestFirst(): Promise<void> {
+  if (prefs.offline) {
+    await updateFirst((playOn) => {
+      boot.update(() => {
+        boot.begin(startupParts());
+        playOn();
+      });
+      return { progress: (bytes, total) => boot.progress('update', bytes, total), ready: () => boot.updated() };
+    });
+    boot.begin(startupParts());
+  }
+  if (document.readyState === 'complete') registerWorker();
+  else window.addEventListener('load', registerWorker, { once: true });
+}
 /** Our colony as the colony panel shows it, once the client Engine has loaded (ClientExports.colony). */
 let colonyNow: (id: string) => string = () => 'null';
 let colonyPull = false;
@@ -2094,6 +2103,8 @@ async function run() {
     }
   }
   boot.begin(startupParts());
+  // Beside the page's own loading, so that looking for a new build costs little when there is none.
+  const latest = latestFirst().catch(console.warn);
   const bundle = (await (await fetch(dataUrl)).json()) as string[];
   const { data, language } = await withLanguage(bundle);
   boot.finish('data');
@@ -2118,6 +2129,7 @@ async function run() {
   );
   worker.postMessage({ k: 'data', data, language } satisfies ToWorker);
   void clientModule().catch(() => {}); // a failure is reported when the game asks for it
+  await latest;
   // A save the player picked, not the autosave the page resumed by itself.
   if (loadId !== undefined && !resumed) await confirmLoad(loadId);
   const { preset: chosen, importMap } = skipStart

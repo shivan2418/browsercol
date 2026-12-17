@@ -10,29 +10,123 @@ export interface Registrar {
     | undefined;
   /** The files the page has loaded so far that the install leaves out (its translation, a sound it played). */
   loaded: () => string[];
+  /** Reload the page for a new build, and count it. */
+  reload: () => void;
+  /** How many times this tab has done that in the last minute. */
+  reloads: () => number;
+  /** Whether the page is of another build than the worker that now runs it. */
+  outdated: () => Promise<boolean>;
+}
+
+/** What the player sees of an update as the game opens. */
+export interface UpdateScreen {
+  /** How far the download is that the new build needs to start. */
+  progress: (bytes: number, totalBytes: number) => void;
+  /** It is in, and the page is about to reload into it. */
+  ready: () => void;
+}
+
+/** How long opening the game waits to hear whether there is a new build. */
+export const CHECK_MS = 3000;
+/**
+ * How long the page waits for the new build's worker to take over before it reloads anyway. It takes about a second,
+ * but one time in five Chromium leaves the new worker waiting, whatever it is told, until the page goes: the reload
+ * lets it in (28 restarts in a plain Chromium; with Playwright attached to the workers the reload can hang as well).
+ */
+export const TAKE_OVER_MS = 1500;
+
+/** Have a waiting worker take over, and reload the page into its build. */
+function takeOver(worker: ServiceWorker, container: NonNullable<Registrar['container']>, r: Registrar) {
+  // Another tab may have let it in already: then a reload is all that is left to do.
+  if (worker.state === 'activating' || worker.state === 'activated') return r.reload();
+  let done = false;
+  const reload = () => {
+    if (done) return;
+    done = true;
+    r.reload();
+  };
+  container.addEventListener('controllerchange', reload, { once: true });
+  setTimeout(() => {
+    // Under way, with the music to carry over: controllerchange comes when it is done.
+    if (worker.state !== 'activating') reload();
+  }, TAKE_OVER_MS);
+  worker.postMessage({ type: 'skip-waiting' });
 }
 
 /**
- * Register the service worker (a built site only). A new build waiting while an older one runs the page takes over
- * at once, the page reloading into it, unless `inGame()`: a game in play is never swapped out from under the player,
- * so then `offer(restart)` is called, and `restart` swaps the worker and reloads the page. In a dev server there is no worker:
- * one left by a built site at the same address is removed, so the dev server's files are never stale.
- *
- * On a first visit the worker takes the page over once the shell is cached; the page then loads again what it
- * loaded before that (its translation, a sound it played), so the worker keeps those too.
+ * As the game opens, before the player can do anything that a reload would lose: look for a new build and, if there
+ * is one, reload into it once the part it needs to start is in. Resolves when the page goes on with the build it has:
+ * there is no newer one, the check got no answer in time (offline), the download failed, or the player did not want
+ * to wait (`show` is given what to call then). It does not resolve when the page is to reload.
  */
-export async function registerServiceWorker(
-  offer: (restart: () => void) => void,
+export async function updateFirst(
+  show: (skip: () => void) => UpdateScreen,
   r: Registrar = site(),
-  inGame: () => boolean = () => true,
-) {
+  checkMs = CHECK_MS,
+): Promise<void> {
+  const { container } = r;
+  // With no worker running it, the page came from the network: it is the latest already.
+  if (!r.production || !container?.controller) return;
+  // While a build goes out, the site's servers may name the old and the new one by turns. A second reload is for a
+  // worker that took over only as the page went (takeOver), whose page may still have come from the old one.
+  if (r.reloads() >= 2) return;
+  if (await r.outdated().catch(() => false)) {
+    r.reload();
+    return new Promise(() => {});
+  }
+  const look = async () => {
+    const reg = await container.register('./sw.js');
+    await reg.update();
+    return reg.installing ?? reg.waiting;
+  };
+  const worker = await Promise.race([
+    look().catch(() => null),
+    new Promise<null>((ok) => setTimeout(() => ok(null), checkMs)),
+  ]);
+  if (!worker) return;
+  await new Promise<void>((playOn) => {
+    let decided = false;
+    const stay = () => {
+      if (decided) return;
+      decided = true;
+      playOn();
+    };
+    const screen = show(stay);
+    const go = () => {
+      if (decided) return;
+      decided = true;
+      screen.ready();
+      takeOver(worker, container, r);
+    };
+    container.addEventListener('message', (e) => {
+      const m = (e as MessageEvent).data as { type?: string; needed?: number; neededTotal?: number } | null;
+      if (!decided && m?.type === 'offline-progress' && m.neededTotal) screen.progress(m.needed ?? 0, m.neededTotal);
+    });
+    const look = () => {
+      if (worker.state === 'installed') go();
+      else if (worker.state !== 'installing') stay();
+    };
+    worker.addEventListener('statechange', look);
+    look();
+  });
+}
+
+/**
+ * Register the service worker (a built site only). A new build found while the page is open is offered, and never
+ * taken by itself: the player may be setting up a game or playing one. `offer(restart)` is called, and `restart`
+ * swaps the worker and reloads the page. In a dev server there is no worker: one left by a built site at the same
+ * address is removed, so the dev server's files are never stale.
+ *
+ * On a first visit the worker takes the page over once the game can start from its cache; the page then loads again
+ * what it loaded before that (its translation, a sound it played), so the worker keeps those too.
+ */
+export async function registerServiceWorker(offer: (restart: () => void) => void, r: Registrar = site()) {
   const { container } = r;
   // Not in a secure context (a dev server on a LAN address), where the browser has no workers.
   if (!container) return;
   if (!r.production) return removeServiceWorker(r);
   const firstVisit = !container.controller;
   const reg = await container.register('./sw.js');
-  let restarting = false;
   const waiting = (worker: ServiceWorker) => {
     if (!container.controller) {
       // A page loaded past the worker (a hard reload) is already the new build; an older worker still active would
@@ -41,28 +135,28 @@ export async function registerServiceWorker(
       if (reg.active) worker.postMessage({ type: 'skip-waiting' });
       return;
     }
-    const restart = () => {
-      restarting = true;
-      worker.postMessage({ type: 'skip-waiting' });
-    };
-    // On the start screen, or still loading, there is nothing to lose: a reload is enough to get a new build.
-    if (inGame()) offer(restart);
-    else restart();
+    offer(() => takeOver(worker, container, r));
   };
+  /** The rest of the copy, which the game does not wait for. Only a page of the worker's own build asks. */
+  const finish = () => container.controller?.postMessage({ type: 'finish-install' });
   container.addEventListener('controllerchange', () => {
-    // The new worker took over: the page it was waiting to replace reloads into the new build.
-    if (restarting) location.reload();
-    // The first worker took the page over: what the page loaded before, that the install left out, goes through
-    // it, so it is kept.
-    else if (firstVisit) for (const url of r.loaded()) void fetch(url).catch(() => {});
+    if (!firstVisit) return;
+    finish();
+    // The first worker took the page over: what the page loaded before, that the install left out, goes through it, so
+    // it is kept.
+    for (const url of r.loaded()) void fetch(url).catch(() => {});
   });
-  if (reg.waiting) waiting(reg.waiting);
-  reg.addEventListener('updatefound', () => {
-    const worker = reg.installing;
-    worker?.addEventListener('statechange', () => {
+  const follow = (worker: ServiceWorker) =>
+    worker.addEventListener('statechange', () => {
       if (worker.state === 'installed') waiting(worker);
     });
+  if (reg.waiting) waiting(reg.waiting);
+  // One the player did not wait for as the game opened (updateFirst).
+  if (reg.installing) follow(reg.installing);
+  reg.addEventListener('updatefound', () => {
+    if (reg.installing) follow(reg.installing);
   });
+  if (!firstVisit) finish();
   // A page left open for days looks for a new build now and then, not only when it is opened.
   setInterval(() => void reg.update().catch(() => {}), 60 * 60 * 1000);
 }
@@ -88,6 +182,26 @@ export function notInstalled(urls: string[], folder: string): string[] {
   return urls.filter((url) => url.startsWith(`${folder}strings/`) || url.startsWith(`${folder}audio/`));
 }
 
+const RELOADS = 'browsercol.reloads';
+
+/** When this tab reloaded for a new build in the last minute. In its session storage, to outlive the reload. */
+function recentReloads(): number[] {
+  try {
+    const times = JSON.parse(sessionStorage.getItem(RELOADS) ?? '[]') as number[];
+    return times.filter((t) => Date.now() - t < 60_000);
+  } catch {
+    return []; // storage the browser keeps from the page
+  }
+}
+
+/** The page's own script, which is named for its contents, is not in the page that the worker now answers with. */
+async function outdated(): Promise<boolean> {
+  const own = document.querySelector<HTMLScriptElement>('script[type=module][src]')?.getAttribute('src');
+  if (!own) return false;
+  const page = await fetch('./');
+  return page.ok && !(await page.text()).includes(own);
+}
+
 function site(): Registrar {
   return {
     production: import.meta.env.PROD,
@@ -97,6 +211,16 @@ function site(): Registrar {
         performance.getEntriesByType('resource').map((e) => e.name),
         new URL('./', location.href).href,
       ),
+    reload: () => {
+      try {
+        sessionStorage.setItem(RELOADS, JSON.stringify([...recentReloads(), Date.now()]));
+      } catch {
+        // Not counted.
+      }
+      location.reload();
+    },
+    reloads: () => recentReloads().length,
+    outdated,
   };
 }
 

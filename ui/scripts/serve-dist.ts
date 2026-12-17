@@ -35,6 +35,8 @@ export interface Site {
   served?: () => Map<string, number>;
   /** The service worker install's requests (X-Precache), a 304 too, by path; only for a site served here. */
   precached?: () => Map<string, number>;
+  /** Send the files whose path matches in so many seconds each, as a slow line would; only for a site served here. */
+  slow?: (match: RegExp | null, seconds?: number) => void;
   resetDataFetches: () => number;
   close: () => void;
 }
@@ -70,6 +72,7 @@ export async function serveDist(): Promise<Site> {
   /** Each file's full downloads (a 304 is not one), by its path under the site. */
   const served = new Map<string, number>();
   const precached = new Map<string, number>();
+  let slow: { match: RegExp | null; seconds: number } = { match: null, seconds: 0 };
   const server = http.createServer((req, res) => {
     const name = decodeURIComponent(new URL(req.url!, 'http://x').pathname);
     // The service worker's install fetches the data bundle too (X-Precache); only the page's own fetches count.
@@ -85,7 +88,20 @@ export async function serveDist(): Promise<Site> {
     if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
     served.set(name, (served.get(name) ?? 0) + 1);
     res.writeHead(200, { ...headers, 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
-    fs.createReadStream(file).pipe(res);
+    if (!slow.match?.test(name)) return void fs.createReadStream(file).pipe(res);
+    const bytes = fs.readFileSync(file);
+    const steps = 40;
+    let sent = 0;
+    const timer = setInterval(
+      () => {
+        res.write(bytes.subarray((bytes.length * sent) / steps, (bytes.length * (sent + 1)) / steps));
+        if (++sent < steps) return;
+        clearInterval(timer);
+        res.end();
+      },
+      (slow.seconds * 1000) / steps,
+    );
+    res.on('close', () => clearInterval(timer));
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}${base}`;
@@ -96,6 +112,7 @@ export async function serveDist(): Promise<Site> {
     resetDataFetches: () => (dataFetches = 0),
     served: () => served,
     precached: () => precached,
+    slow: (match, seconds = 4) => void (slow = { match, seconds }),
     close: () => server.close(),
   };
 }

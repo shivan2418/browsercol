@@ -223,7 +223,7 @@
       /*
        * The loading screen (issue 265, src/loading.ts): up from the first paint, over the page, until the start
        * screen or the map is ready. Tokens only (docs/adr/0004); it never takes a click: the page under it
-       * is the one the scripts and the player act on. data-state: loading, leaving (fading), done, failed.
+       * is the one the scripts and the player act on, but for its one button. data-state: loading, leaving (fading), done, failed.
        */
       #loading {
         position: fixed;
@@ -303,6 +303,16 @@
         min-height: 1.4em;
         font: var(--fs-s) / 1.4 var(--font);
       }
+      #loading p[data-percent]::after {
+        content: ', ' attr(data-percent);
+      }
+      /* Only while a new build comes in (src/install.ts): play the one that is here. */
+      #loading [data-loading-skip] {
+        pointer-events: auto;
+      }
+      #loading [data-loading-skip][hidden] {
+        display: none;
+      }
       #loading p[data-loading-build] {
         min-height: 0;
         opacity: 0.7;
@@ -355,6 +365,7 @@
         </div>
         <div data-loading-track><div data-loading-bar></div></div>
         <p data-loading-label aria-live="polite">Loading</p>
+        <button type="button" data-loading-skip hidden>Play the current version</button>
         <p data-loading-build></p>
       </div>
     </div>

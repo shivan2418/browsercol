@@ -14,6 +14,7 @@ export interface Part {
 
 /** What the bar counts, by the name each part is told by. */
 export const PARTS = {
+  update: { label: 'Updating to the latest version', weight: 1 },
   data: { label: 'Loading the game data', weight: 1 },
   start: { label: 'Preparing the start screen', weight: 1 },
   engine: { label: 'Loading the game engine', weight: 6 },
@@ -51,6 +52,13 @@ export interface Loading {
   finish(part: PartName): void;
   /** The page waits for the player now (a window over the page): fade the screen out; begin() brings it back. */
   pause(): void;
+  /**
+   * A new build is coming in, and the page reloads into it: the bar follows its download (progress('update', ...)),
+   * with a button to play the build that is here, which calls `skip`. begin() goes back to the page's own parts.
+   */
+  update(skip: () => void): void;
+  /** The new build is in: no way back now, until the page reloads. */
+  updated(): void;
   /** The page could not start: the screen stays and says so; `note` is a line of what went wrong. */
   fail(note: string): void;
 }
@@ -62,6 +70,7 @@ export function loading(root: HTMLElement | null = document.getElementById('load
   // Which build this is, under the bar (#317), so a screenshot of a stuck load says what it ran.
   const build = root?.querySelector<HTMLElement>('[data-loading-build]');
   if (build) build.textContent = BUILD;
+  const skipButton = root?.querySelector<HTMLButtonElement>('[data-loading-skip]') ?? null;
   const done: Done = {};
   let parts: readonly PartName[] = [];
   let failed = false;
@@ -72,7 +81,11 @@ export function loading(root: HTMLElement | null = document.getElementById('load
     const f = fraction(parts, done);
     bar?.style.setProperty('--loaded', `${Math.round(f * 100)}%`);
     root.setAttribute('aria-valuenow', String(Math.round(f * 100)));
-    if (label && !failed) label.textContent = pending(parts, done) ?? 'Ready';
+    if (!label || failed) return;
+    label.textContent = pending(parts, done) ?? 'Ready';
+    // Drawn by the styles after the label, so a screen reader is not told each percent.
+    if (parts.includes('update')) label.dataset.percent = `${Math.round(f * 100)}%`;
+    else delete label.dataset.percent;
   };
   /** Fade first, then hide: a hidden screen is out of the way of the page's clicks and of the scripts' waits. */
   const leave = () => {
@@ -95,8 +108,27 @@ export function loading(root: HTMLElement | null = document.getElementById('load
       clearTimeout(hide);
       parts = next;
       failed = false;
-      if (root) root.dataset.state = 'loading';
+      if (root) {
+        root.dataset.state = 'loading';
+        root.setAttribute('role', 'progressbar');
+      }
+      if (skipButton) skipButton.hidden = true;
       settle();
+    },
+    update(skip) {
+      this.begin(['update']);
+      // What is inside a progress bar is not there for a screen reader, and the button must be.
+      root?.setAttribute('role', 'group');
+      if (!skipButton) return;
+      skipButton.hidden = false;
+      skipButton.onclick = skip;
+    },
+    updated() {
+      if (skipButton) skipButton.hidden = true;
+      bar?.style.setProperty('--loaded', '100%');
+      if (!label) return;
+      delete label.dataset.percent;
+      label.textContent = 'Starting the latest version';
     },
     progress(part, loaded, total) {
       done[part] = total ? Math.min(0.99, loaded / total) : 0;

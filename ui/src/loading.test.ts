@@ -56,6 +56,35 @@ describe('loading', () => {
     expect(parseInt(loaded(), 10)).toBeLessThanOrEqual(100);
     expect(Number(root().getAttribute('aria-valuenow'))).toBeLessThanOrEqual(100);
   });
+  it('shows a new build coming in, with a way to play the one that is here', () => {
+    root().insertAdjacentHTML('beforeend', '<button data-loading-skip hidden></button>');
+    const button = root().querySelector<HTMLButtonElement>('[data-loading-skip]')!;
+    const percent = () => root().querySelector<HTMLElement>('[data-loading-label]')!.dataset.percent;
+    const screen = loading();
+    const skip = vi.fn(() => screen.begin(['data']));
+    screen.begin(['data']);
+    screen.update(skip);
+    screen.finish('data');
+    screen.progress('update', 40, 100);
+    expect([label(), percent(), loaded()]).toEqual(['Updating to the latest version', '40%', '40%']);
+    expect(button.hidden).toBe(false);
+    expect(root().dataset.state).toBe('loading');
+    button.click();
+    expect(skip).toHaveBeenCalled();
+    expect(button.hidden).toBe(true);
+    expect(percent()).toBeUndefined();
+    // What the page loaded meanwhile counts.
+    expect(root().dataset.state).toBe('leaving');
+  });
+  it('offers no way back once the new build is in', () => {
+    root().insertAdjacentHTML('beforeend', '<button data-loading-skip hidden></button>');
+    const screen = loading();
+    screen.update(() => {});
+    screen.updated();
+    expect(root().querySelector<HTMLButtonElement>('[data-loading-skip]')!.hidden).toBe(true);
+    expect(label()).toBe('Starting the latest version');
+    expect(loaded()).toBe('100%');
+  });
   it('fades out when the last part is done, then goes', () => {
     const screen = loading();
     screen.begin(['data', 'map']);

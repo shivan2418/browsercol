@@ -1,6 +1,6 @@
 // The installed app's service worker (#296), in the built site: after one visit a second start works with the
-// network gone, with every picture and preset cached, and a new build is offered as a Restart and picked up through it. Chromium only (the install
-// prompt is Chromium's). Screenshots of the update offer go to .cache/offline/. The "new build" is dist/play/sw.js with another name in it, put back at the end.
+// network gone, with every picture and preset cached, and a new build is taken as the game opens, or offered as a
+// Restart once it is open, and never reloads the page by itself. Chromium only (the install prompt is Chromium's). Screenshots of the update offer go to .cache/offline/. The "new build" is dist/play/sw.js with another name in it, put back at the end.
 // Run in the web image:
 //   DEV_VARIANT=web ./dev.sh node ui/scripts/offline.ts
 import fs from 'node:fs';
@@ -20,6 +20,8 @@ const swFile = path.join(dist, 'play', 'sw.js');
 const original = fs.readFileSync(swFile, 'utf8');
 const browser = await launchBrowser('chromium');
 let failed = false;
+/** The engines of the made-up builds, removed at the end. */
+const made: string[] = [];
 const check = (what: string, ok: boolean) => {
   console.log(`${ok ? 'ok' : 'FAILED'}: ${what}`);
   failed ||= !ok;
@@ -215,17 +217,117 @@ try {
   );
   check(`the new build's cache gets the audio again by itself (${audioFiles.length} files)`, true);
 
-  // A build after that, found from the start screen, where no game is in play: it takes over by itself, with no offer.
-  fs.writeFileSync(swFile, original.replace(/const BUILD = "[^"]*"/, 'const BUILD = "third-build"'));
-  await page.goto(server.url);
+  // Builds after that, with an engine of their own: opening the game takes one under the loading screen, before the
+  // player can start anything, and one found later is only offered.
+  const engine = listFiles(path.join(dist, 'play', 'assets')).find((f) => /^server-.*\.wasm$/.test(f))!;
+  const release = (name: string) => {
+    const file = `server-${name}.wasm`; // eight characters, as Vite's hash
+    fs.copyFileSync(path.join(dist, 'play', 'assets', engine), path.join(dist, 'play', 'assets', file));
+    made.push(path.join(dist, 'play', 'assets', file));
+    fs.writeFileSync(
+      swFile,
+      original
+        .replace(/const BUILD = "[^"]*"/, `const BUILD = "${name}"`)
+        .replace(`./assets/${engine}`, `./assets/${file}`),
+    );
+    server.precached!().clear();
+  };
+  const builds = (p: Page) =>
+    p.evaluate(async () =>
+      (await window.caches.keys())
+        .filter((k) => k.startsWith('browsercol-'))
+        .sort()
+        .join(),
+    );
+  const mark = (p: Page) => p.evaluate(() => Object.assign(window, { notReloaded: true }));
+  const marked = (p: Page) => p.evaluate(() => 'notReloaded' in window);
+  const look = (p: Page) => p.evaluate(async () => void (await (await navigator.serviceWorker.ready).update()));
+  // A new build just after another is not looked for (a minute), so each opening here starts afresh.
+  const open = async (p: Page) => {
+    await p.evaluate(() => sessionStorage.clear());
+    await p.goto(server.url, { waitUntil: 'commit' });
+  };
+  const title = (p: Page) => p.waitForSelector('[data-new-game]', { timeout: 60000 });
+  const gone = (p: Page) => p.waitForSelector('#loading[data-state=done]', { state: 'attached', timeout: 60000 });
+
+  release('third000');
+  server.slow!(/server-third000/);
+  await open(page);
+  await page.waitForSelector('#loading [data-loading-skip]', { timeout: 20000 });
   await poll(
     page,
-    'the third build to take over by itself',
-    async () =>
-      (await window.caches.keys()).filter((k) => k.startsWith('browsercol-')).join() === 'browsercol-third-build',
+    'the update to be under way',
+    () => Number.parseInt(document.querySelector<HTMLElement>('[data-loading-label]')?.dataset.percent ?? '0') >= 30,
   );
-  check('on the start screen a new build takes over by itself', true);
+  check(
+    `opening the game says "${await page.textContent('[data-loading-label]')}"`,
+    (await page.textContent('[data-loading-label]')) === 'Updating to the latest version',
+  );
+  check('with no title screen yet', (await page.locator('[data-new-game]').count()) === 0);
+  await page.screenshot({ path: path.join(shots, 'updating.png') });
+  await page.setViewportSize({ width: 740, height: 360 });
+  await page.screenshot({ path: path.join(shots, 'updating-phone.png') });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await poll(page, 'the third build', async () => (await window.caches.keys()).join().includes('browsercol-third000'));
+  await title(page);
+  await gone(page);
+  check(`then it opens in the new build (${await builds(page)})`, (await builds(page)).includes('third000'));
+  const asked = [...server.precached!().keys()].map((f) => f.replace('/browsercol/play/', ''));
+  check(
+    `having downloaded only what changed (${asked.join(', ')})`,
+    asked.sort().join() === ',assets/server-third000.wasm',
+  );
+  await poll(
+    page,
+    'the last build to go',
+    async () =>
+      (await window.caches.keys()).filter((k) => k.startsWith('browsercol-')).join() === 'browsercol-third000',
+  );
   check('with no offer to restart', (await page.locator('.update-prompt').count()) === 0);
+
+  release('fourth00');
+  server.slow!(/server-fourth00/, 6);
+  await open(page);
+  await page.click('[data-loading-skip]', { timeout: 20000 });
+  await title(page);
+  await gone(page);
+  await mark(page);
+  check('the player can play the current version instead', true);
+  await page.click('[data-new-game]');
+  await page.waitForSelector('[data-start]');
+  await page.waitForSelector('.update-prompt', { timeout: 60000 });
+  await page.waitForTimeout(3000);
+  check(
+    'once it is in, the setup screen stays, with an offer to restart',
+    (await marked(page)) && (await page.locator('[data-start]').isVisible()),
+  );
+
+  // Start pressed while a build comes in: the game goes on.
+  release('fifth000');
+  server.slow!(/server-fifth000/, 3);
+  await look(page);
+  await page.click('[data-start]');
+  await poll(page, 'the game to start', () => !!window.fcRounds && !!document.querySelector('#map canvas'));
+  await gone(page);
+  await page.waitForTimeout(6000);
+  check('a game that was starting is not reloaded', await marked(page));
+
+  // Another tab opens and takes that build: the game's tab keeps its own files.
+  server.slow!(null);
+  const other = await context.newPage();
+  await other.goto(server.url);
+  await title(other);
+  await gone(other);
+  await poll(other, 'the new build in the other tab', async () =>
+    (await window.caches.keys()).join().includes('browsercol-fifth000'),
+  );
+  await other.waitForTimeout(2000);
+  const kept2 = await builds(page);
+  check(
+    `the game's tab is not reloaded, and its build's files stay (${kept2})`,
+    (await marked(page)) && kept2.split(',').length > 1,
+  );
+  await other.close();
 
   // The copy costs no second download of what the page loads. In a profile on disk, as a player's: a fresh context
   // keeps its HTTP cache in memory, too small for the Engines, so there the worker's fetch would miss it anyway.
@@ -258,6 +360,7 @@ try {
   failed = true;
 } finally {
   fs.writeFileSync(swFile, original);
+  for (const file of made) fs.rmSync(file, { force: true });
   await browser.close();
   server.close();
 }

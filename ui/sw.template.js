@@ -5,13 +5,15 @@
 // icons and the sound effects) is cached whole at install. The page and assets/ come as they are; the rest comes in a
 // few packs (#519), each the files laid end to end, which the worker splits by the sizes it lists: near a thousand
 // files in a few requests. The music and the translations are large and only some of them are ever used, so they are
-// cached as the game loads them, or the music all at once on the player's say. The cache is named for the build, so a
-// new build's worker fills a new one, copying over the packs the last one has, and
-// the old one goes when the player restarts into it. The page shows "A new version is ready" while the new worker
-// waits, and sends it 'skip-waiting' when the player presses Restart; it does not take over a running game.
-// Once active it claims the open page, so the art a first visit loads after the shell is in is kept too. A worker
-// activates on a first visit, through Restart, or once no page of the old build is open, so a page it claims runs
-// its own build.
+// cached as the game loads them, or the music all at once on the player's say.
+//
+// The cache is named for the build, so a new build's worker fills a new one. The install copies over what the last
+// build's cache has unchanged and downloads the rest of the page and assets/: the game can be played then. A pack that
+// changed (art, sound effects) does not hold up an update: the page asks for it with 'finish-install' once this
+// worker runs it, and until it is in, its files come from the network one by one.
+//
+// A new worker waits until a page sends 'skip-waiting': as it opens, under the loading screen, or when the player
+// presses Restart (src/install.ts). The last build's cache goes once no other tab is open, which may still run it.
 
 const BUILD = __BUILD__;
 const CACHE = `browsercol-${BUILD}`;
@@ -29,38 +31,20 @@ const PAGE = new URL('./', scope).href;
 
 self.addEventListener('install', (event) => event.waitUntil(install()));
 
-async function install() {
-  const cache = await caches.open(CACHE);
-  const older = (await caches.keys()).filter((name) => name.startsWith('browsercol-') && name !== CACHE);
-  let bytes = 0;
-  let told = -1;
-  // A message each percent, not each file or each chunk of a pack.
-  const progress = async (more) => {
-    bytes += more;
-    const percent = Math.floor((100 * bytes) / Math.max(SHELL_TOTAL, 1));
-    if (percent !== told) {
-      told = percent;
-      await tellOffline('saving', bytes);
-    }
-  };
-  await tellOffline('saving', 0);
-  const jobs = [
-    ...PACKS.map(
-      ([pack, files]) =>
-        () =>
-          savePack(cache, older, pack, files, progress),
-    ),
-    ...LOOSE.map(([file, size]) => async () => {
-      const url = new URL(file, scope).href;
-      // The header lets the browser scripts' server tell this fetch from the page's own.
-      const response = await fetch(new Request(url, { headers: { 'X-Precache': '1' }, cache: cacheMode(file) }));
-      if (!response.ok) throw new Error(`${url}: ${response.status}`);
-      await cache.put(url, response);
-      await progress(size);
-    }),
-  ];
-  // On a failure the queue is emptied, and the page is told once every fetch under way has stopped, so no later
-  // 'saving' undoes the 'failed'.
+/** Whether a file's name has Vite's content hash in it (assets/main-D98mpgMP.js), so it never changes. */
+const hashed = (file) => /\/assets\/.+-[\w-]{8}\.\w+$/.test(file);
+
+/** The caches of other builds. */
+const otherBuilds = async () =>
+  (await caches.keys()).filter((name) => name.startsWith('browsercol-') && name !== CACHE);
+
+const sizeOf = (files) => files.reduce((sum, [, size]) => sum + size, 0);
+
+/**
+ * Run the jobs a few at a time. On a failure the queue is emptied, and it is thrown once every job under way has
+ * stopped, so no later 'saving' undoes the 'failed'.
+ */
+async function runAll(jobs) {
   let failure;
   await Promise.all(
     Array.from({ length: INSTALL_PARALLEL }, async () => {
@@ -74,21 +58,167 @@ async function install() {
       }
     }),
   );
-  if (failure) {
-    await tellOffline('failed', bytes);
-    throw failure;
+  if (failure) throw failure;
+}
+
+/** Copy the files of the last builds that this one has unchanged; the rest of the page and assets/ is downloaded. */
+async function install() {
+  const cache = await caches.open(CACHE);
+  const older = await otherBuilds();
+  const first = older.length === 0;
+  let bytes = 0;
+  // What the player waits for: the files downloaded now, not those copied.
+  let needed = 0;
+  let neededTotal = 0;
+  let told = '';
+  // A message each percent, not each file or each chunk.
+  const tell = async () => {
+    const now = [bytes / Math.max(SHELL_TOTAL, 1), needed / Math.max(neededTotal, 1)].map((f) => Math.floor(100 * f));
+    if (now.join() === told) return;
+    told = now.join();
+    await tellOffline('saving', bytes, { needed, neededTotal });
+  };
+  await tell();
+  const download = [];
+  for (const [file, size] of LOOSE) {
+    const old = hashed(file) && (await inCaches(older, new URL(file, scope).href));
+    if (old) {
+      await cache.put(new URL(file, scope).href, old);
+      bytes += size;
+    } else download.push([file, size]);
   }
-  await tellOffline('saved', bytes);
+  const changed = [];
+  for (const [pack, files] of PACKS) {
+    if (await copyPack(cache, older, pack, files)) bytes += sizeOf(files);
+    else changed.push([pack, files]);
+  }
+  neededTotal = sizeOf(download);
+  await tell();
+  const jobs = download.map(([file, size]) => async () => {
+    let got = 0;
+    const count = async (more) => {
+      const add = Math.min(more, size - got);
+      got += add;
+      needed += add;
+      bytes += add;
+      await tell();
+    };
+    // Followed as it comes only for an update, which the player watches.
+    if (first || !(await saveFollowed(cache, file, count).catch(() => false))) {
+      const response = await fetchShell(file);
+      await cache.put(new URL(file, scope).href, response);
+    }
+    await count(size - got);
+  });
+  // On a first visit nobody waits for this, and the packs go first: the page is loading the Engines itself just then,
+  // and a fetch of the same file beside the page's now and again fails in Chromium ("network error").
+  if (first) {
+    const more = async (n) => {
+      bytes += n;
+      await tell();
+    };
+    jobs.unshift(
+      ...changed.map(
+        ([pack, files]) =>
+          () =>
+            savePack(cache, pack, files, more),
+      ),
+    );
+  }
+  try {
+    await runAll(jobs);
+  } catch (error) {
+    await tellOffline('failed', bytes);
+    throw error;
+  }
+  if (first || changed.length === 0) await tellOffline('saved', bytes);
+}
+
+async function fetchShell(file) {
+  const url = new URL(file, scope).href;
+  // The header lets the browser scripts' server tell this fetch from the page's own.
+  const response = await fetch(new Request(url, { headers: { 'X-Precache': '1' }, cache: cacheMode(file) }));
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  return response;
+}
+
+/** Download a file into the cache, telling `count` the bytes as they come; resolves to true. */
+async function saveFollowed(cache, file, count) {
+  const response = await fetchShell(file);
+  const type = response.headers.get('Content-Type') ?? contentType(file);
+  const blob = await readAll(response, count);
+  const headers = { 'Content-Type': type, 'Content-Length': String(blob.size) };
+  await cache.put(new URL(file, scope).href, new Response(blob, { headers }));
+  return true;
+}
+
+/** The packs' download that is running. */
+let finishing = null;
+
+/** What a page of this build asks for as it opens: the packs the install left, then the last build's cache goes. */
+function finishInstall() {
+  finishing ??= finish().finally(() => {
+    finishing = null;
+  });
+  return finishing;
+}
+
+async function finish() {
+  const cache = await caches.open(CACHE);
+  const left = [];
+  for (const [pack, files] of PACKS) if (!(await cache.match(packMark(pack)))) left.push([pack, files]);
+  let bytes = SHELL_TOTAL - left.reduce((sum, [, files]) => sum + sizeOf(files), 0);
+  let told = -1;
+  const progress = async (more) => {
+    bytes += more;
+    const percent = Math.floor((100 * bytes) / Math.max(SHELL_TOTAL, 1));
+    if (percent === told) return;
+    told = percent;
+    await tellOffline('saving', bytes, { own: true });
+  };
+  if (left.length > 0) await progress(0);
+  try {
+    await runAll(
+      left.map(
+        ([pack, files]) =>
+          () =>
+            savePack(cache, pack, files, progress),
+      ),
+    );
+  } catch {
+    // Asked for again the next time the game is opened.
+    await tellOffline('failed', bytes, { own: true });
+    return;
+  }
+  await tellOffline('saved', SHELL_TOTAL, { own: true });
+  await dropOlder();
+}
+
+/**
+ * Delete the last builds' caches, unless another tab is open, which may run one of them and still load its files, or a
+ * newer build is coming in, whose cache is not an older one.
+ */
+async function dropOlder() {
+  if (self.registration.installing || self.registration.waiting) return;
+  const windows = await self.clients.matchAll({ includeUncontrolled: true, type: 'window' });
+  if (windows.length > 1) return;
+  for (const name of await otherBuilds()) await caches.delete(name);
+}
+
+/** The first of these caches' copy of a URL, or undefined. */
+async function inCaches(names, url) {
+  for (const name of names) {
+    const hit = await (await caches.open(name)).match(url);
+    if (hit) return hit;
+  }
+  return undefined;
 }
 
 /** The cache entry that says a pack's files are all in: the pack's URL with a query no page asks for. */
 const packMark = (pack) => `${new URL(pack, scope).href}?saved`;
 
-/**
- * Put a pack's files in the cache: copied from the last build's cache if it has the same pack (its name is its
- * contents' hash), else downloaded whole and split.
- */
-async function savePack(cache, older, pack, files, progress) {
+/** Copy a pack's files from the last build's cache, if it has the same pack (its name is its contents' hash) whole. */
+async function copyPack(cache, older, pack, files) {
   for (const name of older) {
     const old = await caches.open(name);
     if (!(await old.match(packMark(pack)))) continue;
@@ -96,15 +226,19 @@ async function savePack(cache, older, pack, files, progress) {
     if (hits.some((hit) => !hit)) continue;
     for (let i = 0; i < files.length; i++) await cache.put(new URL(files[i][0], scope).href, hits[i]);
     await cache.put(packMark(pack), new Response(''));
-    await progress(files.reduce((sum, [, size]) => sum + size, 0));
-    return;
+    return true;
   }
+  return false;
+}
+
+/** Download a pack whole and put its files in the cache. */
+async function savePack(cache, pack, files, progress) {
   const url = new URL(pack, scope).href;
   // Named for its contents, so a copy the browser has is the same.
   const response = await fetch(new Request(url, { headers: { 'X-Precache': '1' }, cache: 'force-cache' }));
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
   const blob = await readAll(response, progress);
-  const total = files.reduce((sum, [, size]) => sum + size, 0);
+  const total = sizeOf(files);
   if (blob.size !== total) throw new Error(`${url}: ${blob.size} bytes, not ${total}`);
   let at = 0;
   for (const [file, size] of files) {
@@ -150,26 +284,29 @@ function contentType(file) {
       txt: 'text/plain',
       xml: 'application/xml',
       woff2: 'font/woff2',
+      wasm: 'application/wasm',
+      webp: 'image/webp',
+      html: 'text/html',
     }[ext] ?? 'application/octet-stream'
   );
 }
 
 /**
- * How the install fetches a file without downloading again what the page has just loaded: a file whose name has
- * Vite's content hash in it (assets/main-D98mpgMP.js) never changes, so the browser's own cache serves it if it has
- * it; any other file is asked for only if it changed since (a 304, no download, when it did not).
+ * How the install fetches a file without downloading again what the page has just loaded: a file named for its
+ * contents never changes, so the browser's own cache serves it if it has it; any other file is asked for only if it changed since (a 304, no download, when it did not).
  */
 function cacheMode(file) {
-  return /^\.\/assets\/.+-[\w-]{8}\.\w+$/.test(file) ? 'force-cache' : 'no-cache';
+  return hashed(file) ? 'force-cache' : 'no-cache';
 }
 
 /**
- * Tell every page of the site how far the offline copy is: 'saving' while the install runs, 'saved' once it is in
- * (the worker takes over a first visit's page then), 'failed' if a file could not be had. A first visit's page is
- * not this worker's yet, so uncontrolled pages are told too.
+ * Tell every page of the site how far the offline copy is: 'saving' while it comes in, 'saved' once it is whole,
+ * 'failed' if a file could not be had. `more` has how far the part is that the game needs to start (the install's),
+ * or `own`: the copy is of the build that runs the page. A first visit's page is not this worker's yet, so
+ * uncontrolled pages are told too.
  */
-async function tellOffline(state, bytes) {
-  const message = { type: 'offline-progress', state, bytes, totalBytes: SHELL_TOTAL };
+async function tellOffline(state, bytes, more = {}) {
+  const message = { type: 'offline-progress', state, bytes, totalBytes: SHELL_TOTAL, ...more };
   for (const client of await self.clients.matchAll({ includeUncontrolled: true, type: 'window' })) {
     client.postMessage(message);
   }
@@ -178,9 +315,7 @@ async function tellOffline(state, bytes) {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      const older = (await caches.keys()).filter((name) => name.startsWith('browsercol-') && name !== CACHE);
-      await carryAudio(older);
-      for (const name of older) await caches.delete(name);
+      await carryAudio(await otherBuilds());
       await self.clients.claim();
     })(),
   );
@@ -189,6 +324,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('message', (event) => {
   const type = event.data && event.data.type;
   if (type === 'skip-waiting') self.skipWaiting();
+  else if (type === 'finish-install') event.waitUntil(finishInstall());
   // The music, cached whole on the player's say (#505): the page asks, and the worker reports.
   else if (type === 'cache-audio') event.waitUntil(cacheAudio());
   else if (type === 'drop-audio') event.waitUntil(dropAudio());
@@ -299,6 +435,9 @@ async function answer(event, request, url) {
   const key = request.mode === 'navigate' ? PAGE : url.origin + url.pathname;
   const hit = await cache.match(key);
   if (hit) return slice(request, hit);
+  // A tab still running the last build loads a file only that build has, which the site may not serve any more.
+  const old = hashed(url.pathname) && (await inCaches(await otherBuilds(), key));
+  if (old) return slice(request, old);
   let response;
   try {
     response = await fetch(request);

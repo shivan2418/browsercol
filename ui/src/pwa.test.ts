@@ -196,6 +196,7 @@ function worker({
   packs = [],
   served = {},
   older = {},
+  windows = 1,
 }: {
   audio?: [string, number][];
   failing?: string[];
@@ -203,6 +204,7 @@ function worker({
   packs?: Pack[];
   served?: Record<string, string>;
   older?: Record<string, Map<string, Response>>;
+  windows?: number;
 } = {}) {
   const caches = new Map<string, Map<string, unknown>>(Object.entries(older));
   const stored = new Map<string, unknown>();
@@ -225,7 +227,12 @@ function worker({
   const self = {
     registration: { scope: SCOPE },
     addEventListener: (type: string, fn: (e: unknown) => void) => (listeners[type] = fn),
-    clients: { matchAll: async () => [{ postMessage: (m: Record<string, unknown>) => posted.push(m) }] },
+    clients: {
+      matchAll: async () =>
+        Array.from({ length: windows }, (_, i) => ({
+          postMessage: (m: Record<string, unknown>) => void (i === 0 && posted.push(m)),
+        })),
+    },
   };
   vm.runInNewContext(serviceWorker(template, 'b', { loose, packs }, audio), {
     self,
@@ -233,7 +240,11 @@ function worker({
     Blob,
     Response,
     location: { origin: 'https://x.test' },
-    caches: { open: async (name: string) => open(name), keys: async () => [...caches.keys()] },
+    caches: {
+      open: async (name: string) => open(name),
+      keys: async () => [...caches.keys()],
+      delete: async (name: string) => caches.delete(name),
+    },
     fetch: async (r: { url: string; init?: { cache?: string } }) => {
       fetched.push(r.url);
       modes[r.url] = r.init?.cache;
@@ -261,7 +272,14 @@ function worker({
   };
   /** A cached file's text, by URL relative to the page. */
   const text = async (file: string) => (stored.get(new URL(file, SCOPE).href) as Response | undefined)?.clone().text();
-  return { stored, posted, fetched, modes, send, install, text };
+  /** The worker's answer to a page's request, by URL relative to the page. */
+  const get = async (file: string) => {
+    let answer: Promise<Response> | undefined;
+    const request = { url: new URL(file, SCOPE).href, method: 'GET', mode: 'cors', headers: new Headers() };
+    listeners.fetch!({ request, respondWith: (r: Promise<Response>) => (answer = r), waitUntil: () => {} });
+    return (await answer!).text();
+  };
+  return { stored, posted, fetched, modes, send, install, text, get, names: () => [...caches.keys()].sort() };
 }
 
 const PACK: Pack = {
@@ -294,7 +312,8 @@ test('the install takes what the page loaded from the browser cache, and tells t
 test('the install splits a pack into its files, each under its own URL with its type (#519)', async () => {
   const w = worker({ packs: [PACK], served: { './packs/abc.bin': 'PNG{}' } });
   await w.install();
-  expect(w.fetched.sort()).toEqual([SCOPE, `${SCOPE}packs/abc.bin`]);
+  // The packs before the rest, which the page is loading itself just then.
+  expect(w.fetched).toEqual([`${SCOPE}packs/abc.bin`, SCOPE]);
   expect(await w.text('./art/a.png')).toBe('PNG');
   expect(await w.text('./presets/p.json')).toBe('{}');
   const png = w.stored.get(`${SCOPE}art/a.png`) as Response;
@@ -325,17 +344,64 @@ test('a pack the last build kept only part of is downloaded (#519)', async () =>
   ]);
   const w = worker({ packs: [PACK], served: { './packs/abc.bin': 'PNG{}' }, older: { 'browsercol-a': last } });
   await w.install();
+  // The player does not wait for it.
+  expect(w.fetched).toEqual([SCOPE]);
+  expect(w.posted.some((m) => m.state === 'saved')).toBe(false);
+  await w.send('finish-install');
   expect(w.fetched).toContain(`${SCOPE}packs/abc.bin`);
   expect(await w.text('./presets/p.json')).toBe('{}');
 });
 
-test('an install that cannot get a file, or gets a pack of the wrong size, tells the page it failed', async () => {
-  const missing = worker({ packs: [PACK], failing: ['abc.bin'] });
-  await expect(missing.install()).rejects.toThrow('abc.bin');
+test('an install that cannot get a file fails; a pack that fails is told, and asked for again the next time', async () => {
+  const missing = worker({ loose: [['./assets/main-D98mpgMP.js', 9]], failing: ['main-D98mpgMP.js'] });
+  await expect(missing.install()).rejects.toThrow('main-D98mpgMP.js');
   expect(missing.posted.at(-1)).toMatchObject({ type: 'offline-progress', state: 'failed' });
-  const short = worker({ packs: [PACK], served: { './packs/abc.bin': 'PNG' } });
-  await expect(short.install()).rejects.toThrow('3 bytes, not 5');
-  expect(short.posted.at(-1)).toMatchObject({ state: 'failed' });
+  const served: Record<string, string> = { './packs/abc.bin': 'PNG' };
+  const short = worker({ packs: [PACK], served, older: { 'browsercol-a': new Map() } });
+  await short.install();
+  await short.send('finish-install');
+  expect(short.posted.at(-1)).toMatchObject({ state: 'failed', own: true });
+  expect(short.names()).toContain('browsercol-a');
+  served['./packs/abc.bin'] = 'PNG{}';
+  await short.send('finish-install');
+  expect(short.posted.at(-1)).toMatchObject({ state: 'saved', own: true });
+});
+
+test("a new build copies the assets it has unchanged from the last build's cache, and waits only for the others", async () => {
+  const map = './assets/L_America-CC2sy1Nj.fsm';
+  const last = new Map<string, Response>([
+    [new URL(map, SCOPE).href, new Response('MAP')],
+    [SCOPE, new Response('old page')],
+  ]);
+  const w = worker({
+    loose: [
+      ['./', 4],
+      [map, 3],
+      ['./assets/client-unIB02Jv.wasm', 6],
+    ],
+    served: { './': 'page', './assets/client-unIB02Jv.wasm': 'engine' },
+    older: { 'browsercol-a': last },
+  });
+  await w.install();
+  expect(w.fetched.sort()).toEqual([SCOPE, `${SCOPE}assets/client-unIB02Jv.wasm`]);
+  expect(await w.text(map)).toBe('MAP');
+  expect(await w.text('./')).toBe('page');
+  const saving = w.posted.filter((m) => m.state === 'saving');
+  expect(saving.at(-1)).toMatchObject({ needed: 10, neededTotal: 10 });
+});
+
+test("the last build's cache stays while another tab is open, which gets its files from it, and goes after", async () => {
+  const last = () => new Map([[`${SCOPE}assets/server-B_GikpDP.wasm`, new Response('old engine')]]);
+  const two = worker({ older: { 'browsercol-a': last() }, windows: 2 });
+  await two.install();
+  await two.send('finish-install');
+  expect(two.names()).toEqual(['browsercol-a', 'browsercol-b']);
+  expect(await two.get('./assets/server-B_GikpDP.wasm')).toBe('old engine');
+  expect(two.fetched).not.toContain(`${SCOPE}assets/server-B_GikpDP.wasm`);
+  const one = worker({ older: { 'browsercol-a': last() } });
+  await one.install();
+  await one.send('finish-install');
+  expect(one.names()).toEqual(['browsercol-b']);
 });
 
 test('the worker downloads the audio it lacks, counts a failure and goes on, and reports its progress (#505)', async () => {
