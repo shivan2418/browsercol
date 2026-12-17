@@ -43,12 +43,17 @@ final class Popups {
         return id;
     }
 
+    /** Whether a pop-up or a window is open. Nothing waits for it, unlike {@link #showing}. */
+    synchronized boolean anyOpen() {
+        return !this.open.isEmpty() || this.windows;
+    }
+
     /**
      * Whether a pop-up is open. If one is, the caller waits for it: the
      * Engine goes on once they are all closed.
      */
     synchronized boolean showing() {
-        if (this.open.isEmpty() && !this.windows) return false;
+        if (!anyOpen()) return false;
         this.waited = true;
         return true;
     }

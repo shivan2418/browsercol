@@ -248,7 +248,7 @@ The game's URL is `play/`; the parameters go on it (a site root URL that carries
 | `?preset=NAME` | Start from `ui/presets/NAME.json` (or a URL ending `.json`) |
 | `?load=ID` | Load a saved game |
 | `?new` / `?resume` | Start afresh / resume the autosave (in a built site too) |
-| `?autoplay=N` | Auto-end N turns first |
+| `?autoplay=N` | Auto-end N turns first (`window.fcResult.status` is then `finished`, or `failed` if a turn could not be ended) |
 | `?debug` | Add the debug menu (when Preferences allows debug mode) |
 
 ### Presets

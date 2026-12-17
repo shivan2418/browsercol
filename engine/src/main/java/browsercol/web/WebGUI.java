@@ -549,6 +549,11 @@ public class WebGUI extends GUI {
         return this.popups.showing();
     }
 
+    /** Whether a pop-up or a window is open, asked by one that does not wait for it as isPanelShowing's callers do. */
+    boolean isPopupOpen() {
+        return this.popups.anyOpen();
+    }
+
     /** The gate that keeps every dialog modal. */
     ModalGate modalGate() {
         return this.modalGate;

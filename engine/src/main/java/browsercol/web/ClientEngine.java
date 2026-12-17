@@ -58,6 +58,14 @@ public final class ClientEngine {
     private long roundStart = 0;
     private boolean finished = false;
 
+    /** How long autoplay waits for the turn to pass before it ends it again, and how often it tries. */
+    static final long TRY_MILLIS = 3000;
+    private static final int TRIES = 8;
+    /** How long one end of turn (its goto orders, the server's answer) or an open window may hold our turn up. */
+    static final long BLOCKED_MILLIS = 300_000;
+    private long tryMillis = TRY_MILLIS;
+    private long blockedMillis = BLOCKED_MILLIS;
+
 
     /** @return The last message sent to the server, as XML, or null if none. */
     String lastRequest() {
@@ -326,7 +334,7 @@ public final class ClientEngine {
     }
 
     /** Whether it is still our turn, the turn that was ended. */
-    private boolean stillOurTurn(int turn) {
+    private synchronized boolean stillOurTurn(int turn) {
         return !this.finished && this.client.currentPlayerIsMyPlayer() && getGame().getTurn().getNumber() == turn;
     }
 
@@ -347,19 +355,95 @@ public final class ClientEngine {
         }
         this.lastEndedTurn = turn;
         this.roundStart = System.currentTimeMillis();
-        new Thread(() -> {
-                try {
-                    // A save with units on goto orders or trade routes (a desktop game's) runs those orders
-                    // on the first end turn and gives the turn back to the player, who ends it again, as
-                    // a player does. So does this: until the server has taken the turn.
-                    for (int attempt = 0; attempt < 8; attempt++) {
-                        this.client.getInGameController().endTurn(false);
-                        for (int i = 0; i < 30 && stillOurTurn(turn); i++) Thread.sleep(100);
-                        if (!stillOurTurn(turn)) break;
-                    }
-                } catch (Throwable ex) {
-                    Failures.report("Ending turn " + turn, ex);
+        new Thread(() -> endTurnUntilTaken(turn), "web-autoplay").start();
+    }
+
+    /** Shorter limits for the tests ({@link #TRY_MILLIS}, {@link #BLOCKED_MILLIS}). */
+    void autoplayLimits(long tryMillis, long blockedMillis) {
+        this.tryMillis = tryMillis;
+        this.blockedMillis = blockedMillis;
+    }
+
+    /**
+     * End our turn until the server has taken it, then see that the next
+     * one begins. A save with units on goto orders or trade routes (a
+     * desktop game's) runs those orders on the first end turn and gives the
+     * turn back to the player, who ends it again, as a player does. No turn
+     * ends while a dialog or a pop-up is open, so that wait is no try. If
+     * the turn cannot be ended, that is reported and autoplay stops; the
+     * player has the turn (#566).
+     */
+    private void endTurnUntilTaken(int turn) {
+        Thread ending = null;
+        int tries = 0;
+        long tried = 0; // when the last try was last seen at work
+        long since = System.currentTimeMillis(); // when what holds autoplay up now began
+        boolean waited = false, told = false;
+        while (isLastEnded(turn)) {
+            final long now = System.currentTimeMillis();
+            final boolean ours = this.client.currentPlayerIsMyPlayer();
+            final boolean open = ours && (this.gui.isAsking() || this.gui.isPopupOpen());
+            if (!ours || open != waited) since = now;
+            waited = open;
+            final long held = now - since;
+            if (!ours) {
+                // The others move, for as long as it takes.
+            } else if (open) {
+                if (held > this.blockedMillis && !told) {
+                    told = true; // once, and on it goes: the player may still close it
+                    Failures.report("Autoplay waits to end turn " + turn,
+                        new IllegalStateException("a window has been open for " + held / 1000 + " s"));
                 }
-        }, "web-endTurn").start();
+            } else if (!stillOurTurn(turn)) {
+                // The next turn, which the refresh as it starts should have begun: it was missed.
+                if (held > TRIES * this.tryMillis) checkTurn();
+            } else if (ending != null && ending.isAlive()) {
+                tried = now;
+                if (held > this.blockedMillis) {
+                    cannotEnd(turn, new IllegalStateException("no answer in " + held / 1000 + " s"));
+                }
+            } else if (now - tried >= this.tryMillis) {
+                if (tries == TRIES) {
+                    cannotEnd(turn, new IllegalStateException("still our turn after " + tries + " tries"));
+                } else {
+                    tries++;
+                    since = now;
+                    ending = new Thread(() -> endTurn(turn), "web-endTurn");
+                    ending.start();
+                }
+            }
+            try {
+                Thread.sleep(Math.min(100, this.tryMillis));
+            } catch (InterruptedException ex) {
+                return;
+            }
+        }
+    }
+
+    /** Whether autoplay goes on and this is the last turn it ended, or is ending. */
+    private synchronized boolean isLastEnded(int turn) {
+        return !this.finished && this.lastEndedTurn == turn;
+    }
+
+    /** End our turn once, for autoplay. */
+    private void endTurn(int turn) {
+        try {
+            this.client.getInGameController().endTurn(false);
+        } catch (Throwable ex) {
+            if (!cannotEnd(turn, ex)) Failures.report("Ending turn " + turn, ex);
+        }
+    }
+
+    /**
+     * Autoplay stops, as the turn cannot be ended: the page's fcResult says "failed".
+     *
+     * @return False if the turn has ended after all, so autoplay goes on.
+     */
+    private synchronized boolean cannotEnd(int turn, Throwable why) {
+        if (!stillOurTurn(turn)) return false;
+        this.finished = true;
+        Failures.reportFatal(new IllegalStateException("Autoplay could not end turn " + turn
+            + " and stopped: " + why, why));
+        return true;
     }
 }

@@ -4971,10 +4971,14 @@ public final class InGameController extends FreeColClientHolder {
     /**
      * Handle the new turn.
      *
+     * Called directly, as setCurrentPlayerHandler is: deferred, it waited
+     * for an open dialog (a first contact) while the player was made the
+     * current one, so their turn began with the last turn's number (#566).
+     *
      * @param turn The new turn number.
      */
     public void newTurnHandler(int turn) {
-        invokeLater(() -> newTurn(turn));
+        newTurn(turn);
     }
     
     /**
