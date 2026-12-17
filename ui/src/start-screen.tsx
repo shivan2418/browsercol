@@ -517,7 +517,7 @@ export function StartScreen({
           });
         }}
       >
-        <h1>BrowserCol</h1>
+        <h1>New Game</h1>
         {/* What most players change, side by side: their nation, the other nations, then the game and Start. */}
         <div className="start-cols">
           <fieldset className="col-nation">
