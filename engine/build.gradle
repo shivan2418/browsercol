@@ -41,6 +41,11 @@ dependencies {
 test {
     useJUnitPlatform()
     workingDir = freecol   // as for run: data/ is found relative to it
+    // What the tests read besides the classpath. Undeclared, a change to only the rules or the texts left the
+    // last results standing as up to date, and no test ran (#567).
+    ["$freecol/data", '../ui/presets', '../ui/maps'].each {
+        inputs.dir(it).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
     jvmArgs '-Djava.awt.headless=true'
     // A fork that runs out of heap leaves a dump in build/ (java_pid*.hprof).
     jvmArgs '-XX:+HeapDumpOnOutOfMemoryError', "-XX:HeapDumpPath=${layout.buildDirectory.get().asFile}"
