@@ -45,6 +45,13 @@ and take off 5 for each percent of tax already paid. Then:
 
 **Cap.** 75%, at every level.
 
+## Checked against another decompilation
+
+[ludamad/colonization-dos-decomp](https://github.com/ludamad/colonization-dos-decomp)
+(`handle_king_events` in `src/overlays/ovl_04_europe_market.c`, read
+2026-12-17) has the same clock, roll, thresholds, sizes, wedding limit and tax
+cut. Its repo states no licence, so nothing is copied from it.
+
 ## Checked against the measured games
 
 The 46 runs of `tools/col1-blackbox` that kept their saves hold 1,508 tax
