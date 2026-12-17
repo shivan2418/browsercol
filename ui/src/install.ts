@@ -31,7 +31,7 @@ export const CHECK_MS = 3000;
 /**
  * How long the page waits for the new build's worker to take over before it reloads anyway. It takes about a second,
  * but one time in five Chromium leaves the new worker waiting, whatever it is told, until the page goes: the reload
- * lets it in (28 restarts in a plain Chromium; with Playwright attached to the workers the reload can hang as well).
+ * lets it in (measured in a plain Chromium, as ui/scripts/plain-restart.ts does it).
  */
 export const TAKE_OVER_MS = 1500;
 

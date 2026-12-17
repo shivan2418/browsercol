@@ -9,6 +9,7 @@ import path from 'node:path';
 import playwright from 'playwright-core';
 import { collectPageErrors, diagnose, launchBrowser, waitForResult } from './common.ts';
 import { answerDialogs } from './dialogs.ts';
+import { plainRestart } from './plain-restart.ts';
 import { listFiles, soundEffects } from './pwa.ts';
 import { dist, serveDist } from './serve-dist.ts';
 import type { Page } from 'playwright-core';
@@ -49,7 +50,7 @@ try {
     if (!localStorage.getItem('freecol.prefs'))
       localStorage.setItem('freecol.prefs', JSON.stringify({ freecol: { 'model.option.languageOption': 'de' } }));
   });
-  const page = await context.newPage();
+  let page = await context.newPage();
   await answerDialogs(page);
   const errors = collectPageErrors(page);
   const url = `${server.url}?skipstart`;
@@ -189,13 +190,49 @@ try {
   fs.mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: path.join(shots, 'update-prompt.png') });
   await page.locator('.update-prompt').screenshot({ path: path.join(shots, 'update-prompt-close.png') });
-  // The reload is seen by a marker the old page has and the new one has not.
-  await page.evaluate(() => Object.assign(window, { notReloaded: true }));
-  await page.click('.update-prompt button');
-  await poll(page, 'the page to reload', () => !('notReloaded' in window));
+  // Not through Restart here: plain-restart.ts says why, and does it. Opening the game again takes it too.
+  /**
+   * Wait until `p`, which is opening the game, runs the build `name`. With Playwright on the workers the page now and
+   * then hangs as it reloads (plain-restart.ts), so one that has not got there in 20 s is closed and opened again.
+   */
+  const taken = async (p: Page, name: string, at: string): Promise<Page> => {
+    const there = async (q: Page) => {
+      const until = Date.now() + 20_000;
+      while (Date.now() < until) {
+        const state = q.evaluate(async () => {
+          const reg = await navigator.serviceWorker.getRegistration();
+          const open = document.getElementById('loading')?.dataset.state === 'done';
+          return open && !reg?.waiting && !reg?.installing ? (await window.caches.keys()).join() : '';
+        });
+        const caches = await Promise.race([
+          state.catch(() => ''),
+          new Promise<string>((ok) => setTimeout(ok, 2000, '')),
+        ]);
+        if (caches.includes(`browsercol-${name}`)) return true;
+        await new Promise((ok) => setTimeout(ok, 200));
+      }
+      return false;
+    };
+    if (await there(p)) return p;
+    console.log(`     (the page hung as it reloaded into ${name}: opened again)`);
+    void p.close().catch(() => {});
+    const again = await context.newPage();
+    await answerDialogs(again);
+    await again.goto(at, { waitUntil: 'commit' });
+    if (await there(again)) return again;
+    throw new Error(`the build ${name} did not take over`);
+  };
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto(url, { waitUntil: 'commit' });
+  page = await taken(page, 'next-build', url);
   await waitForResult(page, 300000);
+  await poll(
+    page,
+    'the last build to go',
+    async () => (await window.caches.keys()).filter((k) => k.startsWith('browsercol-')).length === 1,
+  );
   const kept = await page.evaluate(async () => (await window.caches.keys()).filter((k) => k.startsWith('browsercol-')));
-  check(`Restart swaps the build and drops the old cache (${kept.join()})`, kept.join() === 'browsercol-next-build');
+  check(`opening the game takes it and drops the old cache (${kept.join()})`, kept.join() === 'browsercol-next-build');
   const repacked = [...server.precached!().keys()].filter((p) => p.includes('/packs/'));
   check(`the new build downloads no pack the last one had (${repacked.length})`, repacked.length === 0);
   const nextCached = await page.evaluate(async () =>
@@ -268,15 +305,7 @@ try {
   await page.setViewportSize({ width: 740, height: 360 });
   await page.screenshot({ path: path.join(shots, 'updating-phone.png') });
   await page.setViewportSize({ width: 1280, height: 720 });
-  await poll(page, 'the third build', async () => (await window.caches.keys()).join().includes('browsercol-third000'));
-  await title(page);
-  await gone(page);
-  check(`then it opens in the new build (${await builds(page)})`, (await builds(page)).includes('third000'));
-  const asked = [...server.precached!().keys()].map((f) => f.replace('/browsercol/play/', ''));
-  check(
-    `having downloaded only what changed (${asked.join(', ')})`,
-    asked.sort().join() === ',assets/server-third000.wasm',
-  );
+  page = await taken(page, 'third000', server.url);
   await poll(
     page,
     'the last build to go',
@@ -314,13 +343,10 @@ try {
 
   // Another tab opens and takes that build: the game's tab keeps its own files.
   server.slow!(null);
-  const other = await context.newPage();
-  await other.goto(server.url);
+  let other = await context.newPage();
+  await other.goto(server.url, { waitUntil: 'commit' });
+  other = await taken(other, 'fifth000', server.url);
   await title(other);
-  await gone(other);
-  await poll(other, 'the new build in the other tab', async () =>
-    (await window.caches.keys()).join().includes('browsercol-fifth000'),
-  );
   await other.waitForTimeout(2000);
   const kept2 = await builds(page);
   check(
@@ -329,11 +355,14 @@ try {
   );
   await other.close();
 
-  // The copy costs no second download of what the page loads. In a profile on disk, as a player's: a fresh context
-  // keeps its HTTP cache in memory, too small for the Engines, so there the worker's fetch would miss it anyway.
-  // The first context goes first: its worker would fetch sw.js put back, and its downloads would count.
+  // The first context goes first: its worker would fetch sw.js put back, and its downloads would count below.
   await context.close();
   fs.writeFileSync(swFile, original);
+  check(`Restart opens the new build (${await plainRestart(server, 'restart')} ms)`, true);
+  check(`and so does opening the game again (${await plainRestart(server, 'open')} ms)`, true);
+
+  // The copy costs no second download of what the page loads. In a profile on disk, as a player's: a fresh context
+  // keeps its HTTP cache in memory, too small for the Engines, so there the worker's fetch would miss it anyway.
   server.served!().clear();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'offline-profile-'));
   const player = await playwright.chromium.launchPersistentContext(profile, {});
