@@ -305,7 +305,8 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'trees':
         if not mask.any():
             continue
         soft = blurred(rounded(mask, seed=71, n=3, fine=.04), T * .09) * thick
-        shade = np.maximum(shade, blurred(soft, T * .12))
+        if name != 'scrubForest':                                  # scrub is too thin to shade the sand
+            shade = np.maximum(shade, blurred(soft, T * .12))
         files = [f for sp in species for f in sorted(TREES.glob(f'{sp}-*.png'))]
         step = SPACING.get(name, .17) * float(opt.get('spacing', 1))
         for gy in np.arange(0, MH, step):
@@ -315,26 +316,30 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'trees':
                     continue
                 todo.append((y, x, files[trng.integers(len(files))], trng.uniform(.8, 1.15), trng.random() < .5, 'tree'))
     # Hills and mountains: a few overlapping mounds or peaks a tile, of clearly different sizes.
-    for name, stem, step, lo, hi in (('hills', 'hill', .42, .6, 1.25), ('mountains', 'mountain', .56, .85, 1.7)):
+    dry = wide(np.isin(grid, ['d']), .8)                           # desert country: its mountains are bare mesas
+    for name, stem, step, lo, hi in (('hills', 'hill', .42, .7, 1.3), ('mountains', 'mountain', .6, .75, 1.35)):
         mask = np.array([[n == name for n in row] for row in ORIG])
         if not mask.any():
             continue
         soft = blurred(rounded(mask, seed=75, n=3, fine=.04), T * .09)
         if name == 'mountains':
             shade = np.maximum(shade, .8 * blurred(soft, T * .15))
-        files = sorted(RELIEF.glob(f'{stem}*.png'))
+        files = sorted(RELIEF.glob(f'{stem}-*.png'))
+        mesas = sorted(RELIEF.glob('mesa-*.png'))
         for gy in np.arange(0, MH, step):
             for gx in np.arange(0, MW, step):
                 x, y = (gx + trng.uniform(-.4, .4) * step) * T, (gy + trng.uniform(-.4, .4) * step) * T
                 if not (0 <= x < W and 0 <= y < H) or soft[int(y), int(x)] < trng.uniform(.4, .6):
                     continue
-                todo.append((y, x, files[trng.integers(len(files))], trng.uniform(lo, hi), trng.random() < .5, stem))
+                hot = stem == 'mountain' and dry[int(y), int(x)] > trng.uniform(.25, .45)
+                pick = mesas if hot else files
+                todo.append((y, x, pick[trng.integers(len(pick))], trng.uniform(lo, hi), trng.random() < .5, 'mesa' if hot else stem))
     img = img * (1 - .28 * shade[..., None])                       # the forest floor, and a mountain's foot, are in shade
     ground = np.asarray(Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(T * .3)), np.float32)
     canvas = Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)).convert('RGBA')
     cache = {}
     SIZE = {'tree': float(opt.get('tree', .44)) * T / 180,        # a 180-pixel tree stands this many tiles tall
-            'hill': .8 * T / 150, 'mountain': .95 * T / 150}       # a 150-pixel mound or massif is this many tiles wide
+            'hill': .8 * T / 200, 'mountain': 1.25 * T / 300, 'mesa': 1.0 * T / 230}   # sheet pixels to tiles, by kind
     for y, x, f, sc, flip, kind in sorted(todo, key=lambda t: t[0]):
         key_ = (f, round(sc * 6), flip)
         if key_ not in cache:
@@ -346,10 +351,12 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'trees':
         if kind == 'hill':                                         # a hill takes the colour of the ground it stands on
             a = np.asarray(im, np.float32)
             own = (a[..., :3] * a[..., 3:]).sum((0, 1)) / max(1, a[..., 3].sum())
-            gain = 1 + .85 * (ground[int(y), int(x)] / np.maximum(own, 1) - 1)
-            a[..., :3] = np.clip(a[..., :3] * gain, 0, 255)
-            im = Image.fromarray(a.astype(np.uint8), 'RGBA')
-        up = .93 if kind == 'tree' else .8
+            here = ground[int(y), int(x)]
+            a[..., :3] = np.clip(a[..., :3] * (here / np.maximum(own, 1)), 0, 255)
+            far = np.abs(here / 255 - own / 255).max()             # on ground unlike grass, lose the grass's own hue too
+            a[..., :3] = a[..., :3] * (1 - min(.5, 1.6 * far)) + a[..., :3].mean(-1, keepdims=True) * here / max(1, here.mean()) * min(.5, 1.6 * far)
+            im = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), 'RGBA')
+        up = .93 if kind == 'tree' else .72
         canvas.alpha_composite(im, (max(0, int(x - im.width / 2)), max(0, int(y - im.height * up))),
                                (max(0, -int(x - im.width / 2)), max(0, -int(y - im.height * up))))
     img = np.asarray(canvas.convert('RGB'), np.float32) / 255
