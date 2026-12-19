@@ -65,7 +65,7 @@ PAD = 1                                    # a tile of margin, drawn and cropped
 spec = opt.get('map', 'all')
 if spec.startswith('usa:'):
     x0, y0, w, h = map(int, spec[4:].split(','))
-    full = json.load(open(OLD / 'usa-names.json'))['tiles']
+    full = json.load(open(HERE / 'usa-names.json'))['tiles']
     FH, FW = len(full), len(full[0])
     code = {n: c for c, n in ORDER} | WATER
     land_names = [n for _, n in ORDER]
@@ -293,7 +293,7 @@ SPECIES = {'coniferForest': ['fir'], 'borealForest': ['boreal'], 'broadleafFores
            'mixedForest': ['oak'] * 6 + ['fir'] * 6 + ['autumn'], 'tropicalForest': ['palm', 'jungle'], 'rainForest': ['jungle'],
            'scrubForest': ['scrub'], 'wetlandForest': ['swamp']}
 SPACING = {'scrubForest': .3, 'borealForest': .22, 'wetlandForest': .22}          # tiles between trees; default below
-TREES = OLD / 'lolo-trees'
+TREES = HERE / 'art' / 'trees'
 if spec.startswith('usa:') and opt.get('forest', 'trees') == 'trees':
     trng = np.random.default_rng(11)
     todo = []
