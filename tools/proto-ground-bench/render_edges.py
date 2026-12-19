@@ -91,11 +91,23 @@ rng = np.random.default_rng(5)
 grid = np.array([list(r) for r in MAP])
 
 
+# Colour corrections to painted art, applied to a ground's texture and to its edge sheet alike:
+# (how far toward grey, then a multiplier per channel).
+TINT = {'plains': (.35, (1.05, 1.12, 1.1)), 'swamp': (0, (1.1, 1.1, 1.1))}
+
+
+def tint(name, a):
+    if name not in TINT:
+        return a
+    grey, mul = TINT[name]
+    return np.clip((a * (1 - grey) + a.mean(-1, keepdims=True) * grey) * np.array(mul, np.float32), 0, 1)
+
+
 def tex(name, tiles=6):
     px = tiles * T
     own = HERE / 'art' / f'tex-{name}.png'
     t = Image.open(own if own.exists() else LAY / f'{name}.png').convert('RGB').resize((px, px), Image.LANCZOS)
-    return np.tile(np.asarray(t, np.float32) / 255, (H // px + 1, W // px + 1, 1))[:H, :W]
+    return np.tile(tint(name, np.asarray(t, np.float32) / 255), (H // px + 1, W // px + 1, 1))[:H, :W]
 
 
 def noise(wavelength, seed, px_per_tile=None):
@@ -234,6 +246,7 @@ for i, (ch, name) in enumerate(ORDER[1:], 1):
     # A ground also lies under every ground above it, so an upper ground's edge shows this one beneath.
     mask = np.isin(grid, letters[i:]).tolist()
     lay_rgb, lay_a, painted = pieces(mask, f'edge-{name}.png', 'guide-grassland.png')
+    lay_rgb = tint(name, lay_rgb)
     # Inside the ground use the seamless texture; the painting only shows in a band along the edge.
     inner = np.clip((blurred(lay_a, T * .13) - .72) / .25, 0, 1)
     lay_a = np.maximum(lay_a, inner)
