@@ -88,6 +88,7 @@ import {
 import { slideMark } from './timing';
 import { H, W, boxTop, currentView, nameTop, projection, tracePath } from './projection';
 import { FLAT, drawFlat, flatSrc } from './topdown-art';
+import { PAINTED, drawPainted } from './topdown-terrain';
 import { activeUnitFacts, cursor, toMap, type ViewState } from './view';
 
 export type { MapView } from './tileset';
@@ -206,7 +207,9 @@ export function pictures(base: string, load: (path: string) => Promise<Picture> 
       ? Promise.resolve(fadeMask(path.slice(FADE.length) as Direction))
       : path.startsWith(FLAT)
         ? Promise.resolve(drawFlat(path))
-        : load(path);
+        : path.startsWith(PAINTED)
+          ? drawPainted(path)
+          : load(path);
 
   /**
    * The animated water's frames, composited, by id, the most lately drawn last: the frames and the recipes they are
