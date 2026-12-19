@@ -214,8 +214,8 @@ img = shingle(np.where((c_rgb.sum(-1, keepdims=True) > 0) & c_painted, c_rgb * (
 if is_lake.any():
     lake = 1 - rounded(~is_lake, seed=41, n=3, off=-.12, fine=.03)   # a little larger than the hole in the grounds
     depth = smooth(.5, .95, wide(is_lake, .7))[..., None]
-    lw = tex('lake', 8) * np.array([.8, .92, .97], np.float32)
-    lw = lw * (1 - .4 * depth) + tex('ocean', 8) * np.array([.75, 1.05, .95], np.float32) * (.4 * depth)   # fresh water: greener than the sea
+    lw = tex('lake', 8) * np.array([.62, .9, .8], np.float32)                  # fresh water: greener and duller than the sea
+    lw = lw * (1 - depth) + lw * np.array([.6, .8, .85], np.float32) * depth    # darker out in the middle of a big lake
     rim = blurred(lake, T * .07)
     lw = lw + (1 - lw) * (.35 * (1 - smooth(.5, .9, rim)))[..., None]          # a pale line of shallow water at the bank
     img = img * (1 - .3 * smooth(.05, .5, rim) * (1 - lake))[..., None]           # damp ground round the lake
@@ -250,8 +250,11 @@ if not is_land.all():
     water = water * (1 - .28 * smooth(.03, .5, near)[..., None]) + lag_tex * (.28 * smooth(.03, .5, near)[..., None])
     water = water * (1 - .85 * lagoon) + lag_tex * (.85 * lagoon)
     # The sheet paints the waterline itself: wet sand, foam and the first shallow water. It fades out into the sea.
-    wet = smooth(.02, .2, img[..., 2] - img[..., 0])[..., None]              # the sheet's painted water: bluer than sand
-    img = img * (1 - .45 * wet) + lag_tex * (.45 * wet)                       # pulled toward the sea's own shallows
+    wet = smooth(.02, .2, img[..., 2] - img[..., 0])                          # the sheet's painted water: bluer than sand
+    # Painted water is kept by the waterline (foam, the palest water) and becomes the sea's own shallows a little
+    # further out, so no piece's water shows a seam against its neighbour's.
+    far = wet * smooth(.75, .3, blurred(1 - wet, T * .1))
+    img = img * (1 - far[..., None]) + lag_tex * far[..., None]
     shore = smooth(.55, 1., blurred(c_a, T * .11))[..., None]
     img = water * (1 - shore) + img * shore
 
