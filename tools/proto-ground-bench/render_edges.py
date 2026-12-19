@@ -418,14 +418,11 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
         else:
             end, hend, s_end = pos[a], ha * .6, sa
         if not ups:                                                # a source: the channel starts as a trickle
-            # It does not taper to a spike: it keeps its width and bends.
+            # A source simply stops, at full width, as in the first Civilization: no spike and no pool.
             m_ = mid(pos[a], end)
             k_ = rr.uniform(.1, .2) * rr.choice([-1, 1])
             bent = (m_[0] + k_ * (end[1] - pos[a][1]), m_[1] - k_ * (end[0] - pos[a][0]))
             curve(pos[a], bent, end, ha * .8, ha * .8, hend, sa, s_end)
-            px_, py_ = px_of(pos[a])                               # it rises from a small spring pool, not a point
-            for ang in np.linspace(0, 2 * np.pi, 10, endpoint=False):
-                stamp(px_ + np.cos(ang) * ha * T * .9, py_ + np.sin(ang) * ha * T * .6, ha * T * 1.1, sa * T, 1., 0.)
         main = max(ups, key=lambda n: acc[n]) if ups else None
         for n in ups:
             hn = (ha + half(n)) / 2
@@ -463,7 +460,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     edge = np.abs(across) + .22 * noise(.07, 99) + .12 * noise(.2, 100)
     water_a = water_a * smooth(1.02, .8, edge)[..., None] * smooth(.05, .9, rise)[..., None]
     rgb = look[..., :3]
-    rgb = (rgb * .85 + rgb.mean(-1, keepdims=True) * .15) * np.array([.8, .92, .96], np.float32)   # a little duller and darker than the sea
+    rgb = (rgb * .55 + rgb.mean(-1, keepdims=True) * .45) * np.array([.82, .9, .93], np.float32)   # a little duller and darker than the sea
     img = img * (1 - water_a) + rgb * water_a
     # At a mouth the sea comes a little way up the channel, so the river opens into it.
     mouth_fade = np.zeros((H, W), np.float32)
