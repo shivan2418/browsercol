@@ -158,7 +158,10 @@ def key(sheet):
     m = np.clip((m - .04) / .9, 0, 1)
     alpha = 1 - m
     f = np.clip((p - m[..., None] * np.array([1, 0, 1], np.float32)) / np.maximum(alpha, .15)[..., None], 0, 1)
-    return f, alpha
+    # What magenta is left in a half-keyed pixel shows as pink specks between tufts: take it out of red and blue,
+    # and let a mostly-magenta pixel go fully clear.
+    spill = np.clip(np.minimum(f[..., 0], f[..., 2]) - f[..., 1], 0, 1)[..., None] * np.array([1, 0, 1], np.float32)
+    return f - spill, np.minimum(np.clip((alpha - .25) / .6, 0, 1), 1 - smooth(.05, .28, x))
 
 
 def case(m, x, y):
