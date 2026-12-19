@@ -72,6 +72,12 @@ if spec.startswith('usa:'):
     names = [[BASE_OF.get(full[min(max(y, 0), FH - 1)][min(max(x, 0), FW - 1)], full[min(max(y, 0), FH - 1)][min(max(x, 0), FW - 1)])
               for x in range(x0 - PAD, x0 + w + PAD)] for y in range(y0 - PAD, y0 + h + PAD)]
     ORIG = [[full[min(max(y, 0), FH - 1)][min(max(x, 0), FW - 1)] for x in range(x0 - PAD, x0 + w + PAD)] for y in range(y0 - PAD, y0 + h + PAD)]
+    for _ in range(4):                     # a lake that touches the sea is drawn as part of the sea: an inlet
+        for y in range(len(names)):
+            for x in range(len(names[0])):
+                if names[y][x] == 'lake' and any(0 <= y + dy < len(names) and 0 <= x + dx < len(names[0]) and names[y + dy][x + dx] in ('ocean', 'highSeas')
+                                                 for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                    names[y][x] = 'ocean'
     for _ in range(3):                     # hills and mountains take the commonest ground around them
         for y in range(len(names)):
             for x in range(len(names[0])):
@@ -299,6 +305,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     DIRS = ((0, -1), (1, 0), (0, 1), (-1, 0))
     rr = np.random.default_rng(23)
     pos, adj, major, mouth = {}, {}, {}, {}
+    lake_mouth = set()                                             # rivers that end in a lake: no flare, the lake is not the sea
     for fy in range(FH):
         for fx in range(FW):
             if RIV[fy][fx]:
@@ -314,7 +321,11 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
                     adj[(fx, fy)].append(n)
                     adj[n].append((fx, fy))
             elif full[n[1]][n[0]] in WATER and (fx, fy) not in mouth:   # the river runs out into this water tile
-                mouth[(fx, fy)] = (fx + .5 + .66 * dx, fy + .5 + .66 * dy)
+                inland = full[n[1]][n[0]] == 'lake' and not any(
+                    0 <= n[0] + ex < FW and 0 <= n[1] + ey < FH and full[n[1] + ey][n[0] + ex] in ('ocean', 'highSeas') for ex, ey in DIRS)
+                if inland:
+                    lake_mouth.add((fx, fy))
+                mouth[(fx, fy)] = (fx + .5 + (.5 if inland else .66) * dx, fy + .5 + (.5 if inland else .66) * dy)
                 pos[(fx, fy)] = (fx + .5 + .1 * dx, fy + .5 + .1 * dy)
     # Which way is downstream: walk up from the mouths (or, for a river with none, from one of its ends).
     parent, order = {}, []
@@ -412,7 +423,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
         ha = half(a)
         sa = far_up[a]
         if a in mouth:                                             # the mouth: the channel flares into the sea or lake
-            end, hend, s_end = mouth[a], ha * 2.2, sa - .6
+            end, hend, s_end = mouth[a], ha * (1.1 if a in lake_mouth else 2.2), sa - .6
         elif down is not None:
             end, hend, s_end = mid(pos[a], pos[down]), (ha + half(down)) / 2, (sa + far_up[down]) / 2
         else:
