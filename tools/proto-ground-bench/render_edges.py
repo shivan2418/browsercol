@@ -226,6 +226,8 @@ shingle = lambda c: c * (1 - cold) + c.mean(-1, keepdims=True) * np.array([.8, .
 c_rgb, c_a, c_painted = pieces(is_land.tolist(), 'edge-coast.png', 'guide-coast.png')
 c_in = smooth(.45, .8, blurred(rounded(is_land, wobble=0, off=-.12), T * .08))[..., None]   # well inside the land: the plain texture
 img = shingle(np.where((c_rgb.sum(-1, keepdims=True) > 0) & c_painted, c_rgb * (1 - c_in) + sand * c_in, sand))
+sheet_water = smooth(.02, .2, img[..., 2] - img[..., 0])     # the coast sheet's painted water: bluer than sand
+covered = np.zeros((H, W), np.float32)                       # where a lake, a ground or a forest lies over the coast sheet
 
 # --- lakes lie under the grounds: grass and reeds grow over the water's edge, and there is no beach ---------------------
 if is_lake.any():
@@ -238,6 +240,7 @@ if is_lake.any():
     img = img * (1 - .3 * smooth(.05, .5, rim) * (1 - lake))[..., None]           # damp ground round the lake
     a = smooth(.4, .6, blurred(lake, T * .02))[..., None]
     img = img * (1 - a) + lw * a
+    covered = np.maximum(covered, a[..., 0])
 
 # --- the grounds, lowest first -------------------------------------------------------------------------------------
 for i, (ch, name) in enumerate(ORDER[1:], 1):
@@ -265,6 +268,24 @@ for i, (ch, name) in enumerate(ORDER[1:], 1):
         thin = (MIX * .8 * (1 - smooth(.5, .92, spread)) * (2 - patch) * .5)
         lay_a = lay_a * (1 - np.clip(thin, 0, .7))
     img = img * (1 - lay_a[..., None]) + col * lay_a[..., None]
+    covered = np.maximum(covered, lay_a)
+
+# --- forests: a canopy over the ground, from its own sheet, whose edge loosens into single trees ----------------------
+if spec.startswith('usa:') and opt.get('forest', '1') == '1':
+    for name in BASE_OF:
+        if not (HERE / 'art' / f'edge-{name}.png').exists():
+            continue
+        mask = [[n == name for n in row] for row in ORIG]
+        if not any(map(any, mask)):
+            continue
+        lay_rgb, lay_a, _ = pieces(mask, f'edge-{name}.png', 'guide-grassland.png')
+        inner = np.clip((blurred(lay_a, T * .13) - .72) / .25, 0, 1)
+        lay_a = np.maximum(lay_a, inner)
+        col = np.where(lay_rgb.sum(-1, keepdims=True) > 0, lay_rgb * (1 - inner[..., None]) + tex(name) * inner[..., None], tex(name))
+        sh = np.roll(blurred(lay_a, T * .06), (max(1, T // 16), max(1, T // 24)), (0, 1))    # the trees' shadow on the ground
+        img = img * (1 - .3 * sh[..., None] * (1 - lay_a[..., None]))
+        img = img * (1 - lay_a[..., None]) + col * lay_a[..., None]
+        covered = np.maximum(covered, lay_a)
 
 # --- water: surf and shallows follow the beach sheet's own ragged edge ------------------------------------------------
 if not is_land.all():
@@ -277,7 +298,7 @@ if not is_land.all():
     water = water * (1 - .28 * smooth(.03, .5, near)[..., None]) + lag_tex * (.28 * smooth(.03, .5, near)[..., None])
     water = water * (1 - .85 * lagoon) + lag_tex * (.85 * lagoon)
     # The sheet paints the waterline itself: wet sand, foam and the first shallow water. It fades out into the sea.
-    wet = smooth(.02, .2, img[..., 2] - img[..., 0])                          # the sheet's painted water: bluer than sand
+    wet = sheet_water * (1 - covered)
     # Painted water is kept by the waterline (foam, the palest water) and becomes the sea's own shallows a little
     # further out, so no piece's water shows a seam against its neighbour's.
     far = wet * smooth(.75, .3, blurred(1 - wet, T * .1))
