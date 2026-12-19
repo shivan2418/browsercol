@@ -293,7 +293,7 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'sheet':
 # The map says which tiles hold a river and which neighbours each joins (usa-rivers.json: bit 0 N, 1 E, 2 S, 3 W,
 # 16 = a major river). The channel runs through a point near each tile's centre, corners cut, and widens downstream.
 tree_clear = peak_clear = 1.
-if spec.startswith('usa:') and opt.get('rivers', '1') == '1':
+if spec.startswith('usa:') and opt.get('rivers', 'sheet') == 'code':    # the first try: a channel drawn by code
     RIV = json.load(open(HERE / 'usa-rivers.json'))
     DIRS = ((0, -1), (1, 0), (0, 1), (-1, 0))
     rr = np.random.default_rng(23)
@@ -412,6 +412,38 @@ if spec.startswith('usa:') and opt.get('rivers', '1') == '1':
         np.minimum(south, np.roll(dist, k, 0) + k * .12, out=south)
     tree_clear = smooth(T * .03, T * .12, south)
     peak_clear = smooth(0, T * .16, dist)
+
+
+# --- rivers: painted pieces, one per river tile, chosen by which neighbours the tile joins ------------------------------
+# art/river-minor.png is a painted 6x6 sheet of river tiles (river_guide.py); layout-river.json gives each cell's joins.
+if spec.startswith('usa:') and opt.get('rivers', 'sheet') == 'sheet':
+    RIV = json.load(open(HERE / 'usa-rivers.json'))
+    cells = np.array(json.load(open(HERE / 'art' / 'layout-river.json')))
+    sheet = Image.open(HERE / 'art' / 'river-minor.png')
+    CP = sheet.width / cells.shape[1]
+    r_rgb, r_a = key(sheet.resize((cells.shape[1] * T, cells.shape[0] * T), Image.LANCZOS))
+    rr = np.random.default_rng(23)
+    lay_rgb, lay_a = np.zeros((H, W, 3), np.float32), np.zeros((H, W), np.float32)
+    for my in range(MH):
+        for mx in range(MW):
+            fx, fy = mx + x0 - PAD, my + y0 - PAD
+            m = RIV[fy][fx] & 15 if 0 <= fx < FW and 0 <= fy < FH else 0
+            if not m:
+                continue
+            ys, xs = np.nonzero(cells == m)
+            i = rr.integers(len(ys))
+            sy, sx = ys[i] * T, xs[i] * T
+            lay_rgb[my * T:(my + 1) * T, mx * T:(mx + 1) * T] = r_rgb[sy:sy + T, sx:sx + T]
+            lay_a[my * T:(my + 1) * T, mx * T:(mx + 1) * T] = r_a[sy:sy + T, sx:sx + T]
+    img = img * (1 - lay_a[..., None]) + lay_rgb * lay_a[..., None]
+    covered = np.maximum(covered, lay_a)
+    # Trees stay off the river, and off the strip just south of it that their crowns would hide.
+    core = blurred(lay_a, T * .05)
+    south = core.copy()
+    for k in range(2, int(T * .32), 2):
+        np.maximum(south, np.roll(core, k, 0) * (1 - k / (T * .5)), out=south)
+    tree_clear = 1 - smooth(.25, .6, south)
+    peak_clear = 1 - smooth(.2, .6, blurred(lay_a, T * .1))
 
 
 SPECIES = {'coniferForest': ['fir'], 'borealForest': ['boreal'], 'broadleafForest': ['oak'] * 24 + ['autumn'],
