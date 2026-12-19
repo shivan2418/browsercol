@@ -48,44 +48,20 @@ def save(rgb, alpha, name):
     Image.fromarray((a * 255 + .5).astype(np.uint8)).save(OUT / name, quality=92, method=6)
 
 
-MIX = .6
-
-
-def tiled_noise(waves, seed):
-    """Smooth noise in -1..1 over the sheet that repeats every tile, `waves` bumps to a tile."""
-    g = np.random.default_rng(seed).random((waves, waves)).astype(np.float32)
-    g = np.pad(g, 2, mode='wrap')
-    big = np.asarray(Image.fromarray(g, 'F').resize(((waves + 4) * T // waves, (waves + 4) * T // waves), Image.BICUBIC))
-    o = 2 * T // waves
-    one = big[o:o + T, o:o + T] * 2 - 1
-    return np.tile(one, (G, G))
-
-
 OUT.mkdir(parents=True, exist_ok=True)
 for name in GROUNDS + WATER:
     own = HERE / 'art' / f'tex-{name}.png'
     t = Image.open(own if own.exists() else LAY / f'{name}.png').convert('RGB').resize((TILES * T, TILES * T), Image.LANCZOS)
     save(tint(name, np.asarray(t, np.float32) / 255), None, f'tex-{name}.webp')
+# Water by the shore, and in a lake: the lake texture as clear shallow water, and as fresh water, greener and duller.
+lake = np.asarray(Image.open(OUT / 'tex-lake.webp').convert('RGB'), np.float32) / 255
+save(lake * np.array([.72, 1.02, 1.06], np.float32), None, 'tex-shallows.webp')
+save(lake * np.array([.62, .9, .8], np.float32), None, 'tex-freshwater.webp')
 for name in ['coast'] + GROUNDS[1:]:
     sheet = Image.open(HERE / 'art' / f'edge-{name}.png').resize((G * T, G * T), Image.LANCZOS)
     rgb, a = key(sheet)
     rgb = tint(name, rgb)
-    blur = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(T * .13)), np.float32) / 255
-    inner = np.clip((blur - .72) / .25, 0, 1)
-    a = np.maximum(a, inner)
-    seep = np.zeros_like(a)
-    if name != 'coast':
-        # The two grounds mix over a band either side of the edge, in patches: the upper ground's texture seeps out
-        # past its edge, and the lower ground shows through its rim (render_edges.py MIX). The patches repeat every
-        # tile, so two pieces that meet in the middle of a tile agree there.
-        spread = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(T * .2)), np.float32) / 255
-        patch = np.clip(1 + .6 * tiled_noise(2, 50) + .3 * tiled_noise(5, 60), 0, 2)
-        seep = np.clip(MIX * smooth(.08, .5, spread) * patch * (1 - a), 0, .8)
-        thin = MIX * .8 * (1 - smooth(.5, .92, spread)) * (2 - patch) * .5
-        a = a * (1 - np.clip(thin, 0, .7))
-    fill = seep * (1 - a) + a * inner
-    save(rgb, a * (1 - inner) / np.maximum(1 - fill, 1e-3), f'edge-{name}.webp')
-    save(np.ones_like(rgb), fill, f'fill-{name}.webp')
+    save(rgb, a, f'edge-{name}.webp')
 # The sprites, at twice the size they are drawn at on a 64-pixel tile, so they stay sharp zoomed in.
 # A tree 180 pixels tall stands .44 of a tile; hills, mountains and mesas as render_edges.py's SIZE has them.
 for folder, stems, scale in (('trees', ['oak', 'autumn', 'fir', 'boreal', 'jungle', 'palm', 'scrub', 'swamp'], .44 * T / 180),

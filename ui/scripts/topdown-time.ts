@@ -1,0 +1,48 @@
+// How long the Top-down view's painted terrain takes to draw (prototype): a big revealed map opened in the Top-down
+// view, timed until its tiles' pictures stop being made, with a shot in .cache/topdown-time.png.
+// Run in the web image:
+//   DEV_VARIANT=web ./dev.sh node ui/scripts/topdown-time.ts [--slow 4] [--at 60,40]
+import fs from 'node:fs';
+import path from 'node:path';
+import { browserNames, launchBrowser, waitForResult } from './common.ts';
+import { dist, serveDist } from './serve-dist.ts';
+
+const arg = (name: string, or: string) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : or;
+};
+const slow = Number(arg('slow', '1'));
+const at = arg('at', '').split(',').map(Number);
+const server = await serveDist();
+const browser = await launchBrowser(browserNames()[0]);
+const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+if (slow > 1) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow });
+}
+page.on('pageerror', (e) => console.log('page error:', e.message));
+const t0 = Date.now();
+await page.goto(`${server.url}?skipstart&preset=${arg('preset', 'pan-large')}&view=topdown`);
+await waitForResult(page, 900000);
+const stats = () =>
+  page.evaluate(() => (window as unknown as { __td?: { tiles: number; ms: number; slowest: number } }).__td);
+let last = -1;
+for (let quiet = 0; quiet < 4;) {
+  await new Promise((ok) => setTimeout(ok, 500));
+  const s = await stats();
+  quiet = s && s.tiles === last ? quiet + 1 : 0;
+  last = s?.tiles ?? -1;
+}
+console.log(`cpu x${slow}:`, JSON.stringify(await stats()), `wall ${((Date.now() - t0 - 2000) / 1000).toFixed(1)} s`);
+if (at.length === 2) {
+  await page.evaluate(
+    ([x, y]) => (window as unknown as { fcReveal: (x: number, y: number) => unknown }).fcReveal(x, y),
+    at,
+  );
+  await new Promise((ok) => setTimeout(ok, 1500));
+}
+const file = path.join(dist, '../.cache', arg('out', 'topdown-time.png'));
+fs.writeFileSync(file, await page.screenshot());
+console.log(file);
+await browser.close();
+server.close();
