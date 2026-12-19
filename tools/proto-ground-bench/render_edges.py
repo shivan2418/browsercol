@@ -5,8 +5,8 @@ its seamless texture; along its border it is a piece cut from its painted edge s
 shape painted on magenta over layout.txt, see guide.py). Pieces are dual-grid cells: one per tile corner, chosen
 by which of the four tiles round that corner have the ground. A ground with no sheet yet uses the bare guide.
 
-Sand lies under all land. The shore is the land's rounded outline pushed a little way out into the water tiles,
-so a strip of that sand shows between a ground's edge and the sea: the beach.
+Sand lies under all land, drawn from its own sheet (art/edge-coast.png) whose outline runs a little way out
+into the water tiles, so a strip of sand shows between a ground's edge and the sea: the beach.
 
 Usage: python3 render_edges.py <out.png> [map=all|pair|usa:x0,y0,w,h] [T=64] [grid=1] [shadow=.18]
 Ground only: forests are drawn as their base ground, hills and mountains as the ground around them.
@@ -121,26 +121,29 @@ def wide(mask, sigma_tiles):
     return np.asarray(small.filter(ImageFilter.GaussianBlur(sigma_tiles * 8)).resize((W, H), Image.BILINEAR), np.float32) / 255
 
 
-def rounded(mask, wobble=.12, seed=31, n=2.):
-    """The rounded outline of a tile mask, as in guide.py: it crosses each tile edge at its midpoint."""
+def rounded(mask, wobble=.12, seed=31, n=2., off=0., fine=0.):
+    """The rounded outline of a tile mask, as in guide.py: it crosses each tile edge at its midpoint, or `off`
+    tiles further out. n = 2 is a quarter circle at a corner; higher is squarer."""
     P = T * 2
     yy, xx = np.mgrid[0:MH * P, 0:MW * P]
     u, v = (xx + .5) / P - .5, (yy + .5) / P - .5
     cx, cy = np.floor(u).astype(int), np.floor(v).astype(int)
     fx, fy = u - cx, v - cy
     win = np.sin(np.pi * fx) * np.sin(np.pi * fy)
-    fx, fy = fx + wobble * win * noise(.55, seed, P), fy + wobble * win * noise(.55, seed + 1, P)
+    w2 = np.minimum(1, 3 * win)
+    fx = fx + wobble * win * noise(.55, seed, P) + fine * w2 * noise(.16, seed + 2, P)
+    fy = fy + wobble * win * noise(.55, seed + 1, P) + fine * w2 * noise(.16, seed + 3, P)
     g = lambda y, x: mask[np.clip(y, 0, MH - 1), np.clip(x, 0, MW - 1)]
     tl, tr, bl, br = g(cy, cx), g(cy, cx + 1), g(cy + 1, cx), g(cy + 1, cx + 1)
-    # n = 2 is a quarter circle at a corner; lower is flatter, so a staircase of tiles scallops less.
-    disc = lambda ax, ay: (np.abs(fx - ax) ** n + np.abs(fy - ay) ** n) < .5 ** n
-    d = [disc(0, 0), disc(1, 0), disc(0, 1), disc(1, 1)]
-    n = tl.astype(int) + tr + bl + br
+    disc = lambda ax, ay, r: (np.abs(fx - ax) ** n + np.abs(fy - ay) ** n) < r ** n
+    d = [disc(ax, ay, .5 + off) for ax, ay in ((0, 0), (1, 0), (0, 1), (1, 1))]
+    e = [disc(ax, ay, .5 - off) for ax, ay in ((0, 0), (1, 0), (0, 1), (1, 1))]
+    k = tl.astype(int) + tr + bl + br
     one = (tl & d[0]) | (tr & d[1]) | (bl & d[2]) | (br & d[3])
-    three = ~((~tl & d[0]) | (~tr & d[1]) | (~bl & d[2]) | (~br & d[3]))
-    adj = np.where(tl & tr, fy < .5, np.where(bl & br, fy >= .5, np.where(tl & bl, fx < .5, fx >= .5)))
+    three = ~((~tl & e[0]) | (~tr & e[1]) | (~bl & e[2]) | (~br & e[3]))
+    adj = np.where(tl & tr, fy < .5 + off, np.where(bl & br, fy >= .5 - off, np.where(tl & bl, fx < .5 + off, fx >= .5 - off)))
     diag = (tl & br & ~tr & ~bl) | (tr & bl & ~tl & ~br)
-    inside = np.where(n == 4, True, np.where(n == 3, three, np.where((n == 1) | diag, one, np.where(n == 2, adj, False))))
+    inside = np.where(k == 4, True, np.where(k == 3, three, np.where((k == 1) | diag, one, np.where(k == 2, adj, False))))
     return np.asarray(Image.fromarray((inside * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS), np.float32) / 255
 
 
@@ -168,37 +171,11 @@ for sy in range(G - 1):
     for sx in range(G - 1):
         variants.setdefault(case(smask, sx, sy), []).append((sx, sy))
 
-letters = [c for c, _ in ORDER]
-is_land = np.isin(grid, letters + ['l'])                    # a lake is inland: the sea's shore ignores it
-is_lake = grid == 'l'
-# --- sand under all land, grey shingle where it is cold -------------------------------------------------------------
-img = tex('desert')
-cold = smooth(.25, .6, wide(np.isin(grid, ['a', 't']), .6))[..., None]
-img = img * (1 - cold) + img.mean(-1, keepdims=True) * np.array([.8, .82, .84], np.float32) * cold * (grid != 'd').any()
-desert = wide(grid == 'd', .3)[..., None]                    # real desert tiles keep their sand whatever is near
-img = img * (1 - desert) + tex('desert') * desert
-
-# --- lakes lie under the grounds: grass and reeds grow over the water's edge, and there is no beach ---------------------
-if is_lake.any():
-    lake = 1 - rounded(~is_lake, seed=41)
-    depth = smooth(.5, .95, wide(is_lake, .7))[..., None]
-    lw = tex('lake', 8) * np.array([.8, .92, .97], np.float32)
-    lw = lw * (1 - .7 * depth) + tex('ocean', 8) * (.7 * depth)
-    rim = blurred(lake, T * .07)
-    lw = lw + (1 - lw) * (.35 * (1 - smooth(.5, .9, rim)))[..., None]          # a pale line of shallow water at the bank
-    img = img * (1 - .3 * smooth(.05, .5, rim) * (1 - lake))[..., None]           # damp ground round the lake
-    a = smooth(.4, .6, blurred(lake, T * .02))[..., None]
-    img = img * (1 - a) + lw * a
-
-# --- the grounds, lowest first -------------------------------------------------------------------------------------
-for i, (ch, name) in enumerate(ORDER[1:], 1):
-    if not (grid == ch).any():
-        continue
-    # A ground also lies under every ground above it, so an upper ground's edge shows this one beneath.
-    mask = np.isin(grid, letters[i:]).tolist()
-    path = HERE / 'art' / f'edge-{name}.png'
+def pieces(mask, sheet_name, fallback):
+    """A tile mask drawn with pieces cut from a painted sheet: colour, alpha, and whether the sheet exists."""
+    path = HERE / 'art' / sheet_name
     painted = path.exists()
-    sheet = Image.open(path if painted else HERE / 'art' / 'guide-grassland.png')
+    sheet = Image.open(path if painted else HERE / 'art' / fallback)
     S = sheet.width / G
     rgb, alpha = key(sheet)
     rgb8, a8 = Image.fromarray((rgb * 255).astype(np.uint8)), Image.fromarray((alpha * 255).astype(np.uint8))
@@ -217,7 +194,41 @@ for i, (ch, name) in enumerate(ORDER[1:], 1):
             box = ((sx + .5) * S, (sy + .5) * S, (sx + 1.5) * S, (sy + 1.5) * S)
             lay_rgb[py:py + T, px:px + T] = np.asarray(rgb8.resize((T, T), Image.LANCZOS, box=box), np.float32) / 255
             lay_a[py:py + T, px:px + T] = np.asarray(a8.resize((T, T), Image.LANCZOS, box=box), np.float32) / 255
-    lay_rgb, lay_a = lay_rgb[T // 2:T // 2 + H, T // 2:T // 2 + W], lay_a[T // 2:T // 2 + H, T // 2:T // 2 + W]
+    return lay_rgb[T // 2:T // 2 + H, T // 2:T // 2 + W], lay_a[T // 2:T // 2 + H, T // 2:T // 2 + W], painted
+
+
+letters = [c for c, _ in ORDER]
+is_land = np.isin(grid, letters + ['l'])                    # a lake is inland: the sea's shore ignores it
+is_lake = grid == 'l'
+# --- sand under all land, grey shingle where it is cold: the beach sheet, its edge a little out to sea ----------------
+sand = tex('desert')
+cold = smooth(.25, .6, wide(np.isin(grid, ['a', 't']), .6))[..., None]
+desert = wide(grid == 'd', .3)[..., None]                    # real desert tiles keep their sand whatever is near
+cold = cold * (1 - desert) * (grid != 'd').any()
+shingle = lambda c: c * (1 - cold) + c.mean(-1, keepdims=True) * np.array([.8, .82, .84], np.float32) * cold
+c_rgb, c_a, c_painted = pieces(is_land.tolist(), 'edge-coast.png', 'guide-coast.png')
+c_in = np.clip((blurred(c_a, T * .13) - .72) / .25, 0, 1)[..., None]
+img = shingle(np.where((c_rgb.sum(-1, keepdims=True) > 0) & c_painted, c_rgb * (1 - c_in) + sand * c_in, sand))
+
+# --- lakes lie under the grounds: grass and reeds grow over the water's edge, and there is no beach ---------------------
+if is_lake.any():
+    lake = 1 - rounded(~is_lake, seed=41, n=3, off=-.12, fine=.03)   # a little larger than the hole in the grounds
+    depth = smooth(.5, .95, wide(is_lake, .7))[..., None]
+    lw = tex('lake', 8) * np.array([.8, .92, .97], np.float32)
+    lw = lw * (1 - .7 * depth) + tex('ocean', 8) * (.7 * depth)
+    rim = blurred(lake, T * .07)
+    lw = lw + (1 - lw) * (.35 * (1 - smooth(.5, .9, rim)))[..., None]          # a pale line of shallow water at the bank
+    img = img * (1 - .3 * smooth(.05, .5, rim) * (1 - lake))[..., None]           # damp ground round the lake
+    a = smooth(.4, .6, blurred(lake, T * .02))[..., None]
+    img = img * (1 - a) + lw * a
+
+# --- the grounds, lowest first -------------------------------------------------------------------------------------
+for i, (ch, name) in enumerate(ORDER[1:], 1):
+    if not (grid == ch).any():
+        continue
+    # A ground also lies under every ground above it, so an upper ground's edge shows this one beneath.
+    mask = np.isin(grid, letters[i:]).tolist()
+    lay_rgb, lay_a, painted = pieces(mask, f'edge-{name}.png', 'guide-grassland.png')
     # Inside the ground use the seamless texture; the painting only shows in a band along the edge.
     inner = np.clip((blurred(lay_a, T * .13) - .72) / .25, 0, 1)
     lay_a = np.maximum(lay_a, inner)
@@ -228,20 +239,21 @@ for i, (ch, name) in enumerate(ORDER[1:], 1):
     img = img * (1 - SHADOW * sh[..., None] * (1 - lay_a[..., None]))
     img = img * (1 - lay_a[..., None]) + col * lay_a[..., None]
 
-# --- water and coast -----------------------------------------------------------------------------------------------
+# --- water: surf and shallows follow the beach sheet's own ragged edge ------------------------------------------------
 if not is_land.all():
-    f = blurred(rounded(is_land, n=float(opt.get('cn', 2))), T * .2)                   # the shore is where this crosses SHORE: a bit out to sea
-    SHORE = .12
     near = wide(is_land, .75)
     deep = smooth(.3, .7, wide(grid == 'h', 1.6) + .08 * noise(2.5, 17))[..., None]
     water = tex('ocean', 8) * (1 - .75 * deep) + tex('highSeas', 8) * (.75 * deep)
     shallow = smooth(.03, .5, near + .04 * noise(.9, 9))[..., None]
     turq = np.array([.24, .66, .72], np.float32) * (.75 + .5 * tex('lake', 8).mean(-1, keepdims=True))
-    water = water * (1 - .8 * shallow) + turq * (.8 * shallow)
-    surf = smooth(.035, SHORE - .015, f)
-    water = water + (1 - water) * (.85 * surf)[..., None]
-    img = img * (1 - .25 * (1 - smooth(SHORE, SHORE + .14, f))[..., None])         # wet sand at the waterline
-    shore = smooth(SHORE - .012, SHORE + .012, f)[..., None]
+    water = water * (1 - .7 * shallow) + turq * (.7 * shallow)
+    lagoon = smooth(.05, .55, blurred(c_a, T * .4) + .05 * noise(.7, 12))    # turquoise well off the beach
+    water = water + (np.array([.25, .72, .76], np.float32) - water) * (.6 * lagoon)[..., None]
+    band = smooth(.1, .62, blurred(c_a, T * .13))                           # sand showing through the last of the water
+    water = water + (np.array([.72, .9, .82], np.float32) - water) * (.8 * band)[..., None]
+    foam = smooth(.3, .5, blurred(c_a, T * .04)) * smooth(-.3, .2, noise(.4, 23) + .5 * noise(.13, 24))
+    water = water + (1 - water) * (.85 * foam)[..., None]
+    shore = smooth(.4, .6, blurred(c_a, max(.6, T * .012)))[..., None]
     img = water * (1 - shore) + img * shore
 
 img = img[PAD * T:(MH - PAD) * T, PAD * T:(MW - PAD) * T]
