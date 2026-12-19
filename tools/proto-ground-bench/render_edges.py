@@ -8,7 +8,7 @@ by which of the four tiles round that corner have the ground. A ground with no s
 Sand lies under all land, drawn from its own sheet (art/edge-coast.png) whose outline runs a little way out
 into the water tiles, so a strip of sand shows between a ground's edge and the sea: the beach.
 
-Usage: python3 render_edges.py <out.png> [map=all|pair|usa:x0,y0,w,h] [T=64] [grid=1] [shadow=.18]
+Usage: python3 render_edges.py <out.png> [map=all|pair|usa:x0,y0,w,h] [T=64] [grid=1] [shadow=.06] [mix=.6]
 Ground only: forests are drawn as their base ground, hills and mountains as the ground around them.
 """
 import json
@@ -59,7 +59,8 @@ BASE_OF = {'borealForest': 'tundra', 'broadleafForest': 'prairie', 'coniferFores
 out = sys.argv[1]
 opt = dict(a.split('=') for a in sys.argv[2:])
 T = int(opt.get('T', 64))
-SHADOW = float(opt.get('shadow', .18))
+SHADOW = float(opt.get('shadow', .06))
+MIX = float(opt.get('mix', .6))
 PAD = 1                                    # a tile of margin, drawn and cropped off, so the picture's edge is honest
 spec = opt.get('map', 'all')
 if spec.startswith('usa:'):
@@ -237,6 +238,15 @@ for i, (ch, name) in enumerate(ORDER[1:], 1):
     # A soft shadow under the edge, so the upper ground sits on the lower one.
     sh = np.roll(blurred(lay_a, T * .05), (max(1, T // 24), max(1, T // 32)), (0, 1))
     img = img * (1 - SHADOW * sh[..., None] * (1 - lay_a[..., None]))
+    # The two grounds mix over a band either side of the edge, in patches, so the upper one grows out of the lower
+    # one and does not lie on it like a cut-out: its colour seeps outward, and the lower ground shows through its rim.
+    if MIX:
+        spread = blurred(lay_a, T * .2)
+        patch = np.clip(1 + .6 * noise(.4, 50 + i) + .3 * noise(.15, 60 + i), 0, 2)
+        seep = (MIX * smooth(.08, .5, spread) * patch * (1 - lay_a))[..., None]
+        img = img * (1 - np.clip(seep, 0, .8)) + tex(name) * np.clip(seep, 0, .8)
+        thin = (MIX * .8 * (1 - smooth(.5, .92, spread)) * (2 - patch) * .5)
+        lay_a = lay_a * (1 - np.clip(thin, 0, .7))
     img = img * (1 - lay_a[..., None]) + col * lay_a[..., None]
 
 # --- water: surf and shallows follow the beach sheet's own ragged edge ------------------------------------------------
