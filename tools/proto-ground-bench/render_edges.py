@@ -293,6 +293,7 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'sheet':
 # The map says which tiles hold a river and which neighbours each joins (usa-rivers.json: bit 0 N, 1 E, 2 S, 3 W,
 # 16 = a major river). The channel runs through a point near each tile's centre, corners cut, and widens downstream.
 tree_clear = peak_clear = 1.
+mouth_fade = 0.
 if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     RIV = json.load(open(HERE / 'usa-rivers.json'))
     DIRS = ((0, -1), (1, 0), (0, 1), (-1, 0))
@@ -351,6 +352,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     for a in order:
         far_up[a] = 0. if parent[a] is None else far_up[parent[a]] + float(np.hypot(pos[a][0] - pos[parent[a]][0], pos[a][1] - pos[parent[a]][1]))
     REACH = T * .3
+    width = np.zeros((H, W), np.float32)                           # half the channel's width here, in pixels
 
     # A slow sideways drift bends the whole channel, so a run of tiles in a row is never a ruled line.
     bend_x = T * (.2 * noise(1.5, 94) + .1 * noise(.6, 95))
@@ -368,6 +370,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
         nearer = d - hw < dist[ya:yb, xa:xb]
         dist[ya:yb, xa:xb][nearer] = (d - hw)[nearer]
         along[ya:yb, xa:xb][nearer] = s_here
+        width[ya:yb, xa:xb][nearer] = hw
         side = np.sign((xx - px) * ty - (yy - py) * tx)
         # Inside the water the strip is squeezed to the channel's width; the bank beyond keeps its own size.
         across[ya:yb, xa:xb][nearer] = (side * np.where(d < hw, d / hw, 1 + (d - hw) / (T * .075)))[nearer]
@@ -393,16 +396,20 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
         ha = half(a)
         sa = far_up[a]
         if a in mouth:                                             # the mouth: the channel flares into the sea or lake
-            end, hend, s_end = mouth[a], ha * 1.9, sa - .6
+            end, hend, s_end = mouth[a], ha * 2.2, sa - .6
         elif down is not None:
             end, hend, s_end = mid(pos[a], pos[down]), (ha + half(down)) / 2, (sa + far_up[down]) / 2
         else:
             end, hend, s_end = pos[a], ha * .6, sa
         if not ups:                                                # a source: the channel starts as a trickle
-            curve(pos[a], mid(pos[a], end), end, ha * .35, ha * .8, hend, sa, s_end)
+            curve(pos[a], mid(pos[a], end), end, ha * .08, ha * .75, hend, sa, s_end)
+        main = max(ups, key=lambda n: acc[n]) if ups else None
         for n in ups:
             hn = (ha + half(n)) / 2
-            curve(mid(pos[a], pos[n]), pos[a], end, hn, max(hn, ha * .9), hend, (sa + far_up[n]) / 2, s_end)
+            via = pos[a]
+            if n != main:                                          # a tributary swings upstream first, and joins at a slant
+                via = (pos[a][0] + .2 * (pos[main][0] - pos[a][0]), pos[a][1] + .2 * (pos[main][1] - pos[a][1]))
+            curve(mid(pos[a], pos[n]), via, end, hn, max(hn, ha * .9), hend, (sa + far_up[n]) / 2, s_end)
     # The painted strip (art/river-strips.png: three straight stretches of river with their banks) runs along the
     # channel: along the river is along the strip, and the strip's water is squeezed between the channel's edges.
     sp = np.asarray(Image.open(HERE / 'art' / 'river-strips.png').convert('RGB'), np.float32) / 255
@@ -418,21 +425,31 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     K = 40 / (T * .075)                                            # strip pixels to a picture pixel (40 = its half water)
     sx = (along * K).astype(np.int64) % SW
     off = np.where(np.abs(across) < 1, across * 40, np.sign(across) * (40 + (np.abs(across) - 1) * 40))
-    pick = noise(3., 98)                                           # which stretch: it changes slowly along the land
+    # Which stretch: the stony stream only where the channel is narrow, the deep river where it is wide.
+    rel = blurred(width, T * .05) / T
+    w_stream, w_deep = .3 * smooth(.075, .055, rel), smooth(.085, .11, rel)
     look = np.zeros((H, W, 4), np.float32)
-    for i, cy in enumerate((171, 512, 853)):
-        wgt = np.clip(1 - np.abs(pick * 2.2 + 1 - i), 0, 1)[..., None] if i != 1 else None
+    for cy, wgt in ((171, w_stream), (512, 1 - w_stream - w_deep), (853, w_deep)):
         row = np.clip(cy + off, cy - 110, cy + 110).astype(np.int64)
-        got = sp[row, sx] * (np.abs(off) < 108)[..., None]
-        if i == 1:
-            mid_look = got
-        else:
-            look += got * wgt
-    wsum = np.clip(1 - np.abs(pick * 2.2 + 1), 0, 1) + np.clip(1 - np.abs(pick * 2.2 - 1), 0, 1)
-    look += mid_look * (1 - wsum)[..., None]
+        look += sp[row, sx] * (np.abs(off) < 108)[..., None] * wgt[..., None]
     near_r = (dist < REACH - 2)[..., None]
     water_a = (look[..., 3:] * near_r)
-    img = img * (1 - water_a) + look[..., :3] * water_a
+    # The bank fringe was painted as green grass: it takes the colour of the ground it crosses, and lets it show.
+    bank = smooth(.9, 1.15, np.abs(across))[..., None]
+    under = np.asarray(Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(T * .25)), np.float32) / 255
+    grass = np.array([.42, .5, .2], np.float32)                    # about what the painted fringe averages
+    fringe = np.clip(look[..., :3] * (.35 + .65 * under / grass), 0, 1)
+    rgb = look[..., :3] * (1 - bank) + fringe * bank
+    water_a = water_a * (1 - .3 * bank)
+    img = img * (1 - water_a) + rgb * water_a
+    # At a mouth the sea comes a little way up the channel, so the river opens into it.
+    mouth_fade = np.zeros((H, W), np.float32)
+    yy, xx = np.mgrid[0:H, 0:W]
+    for a, m in mouth.items():
+        mx, my = px_of(m)
+        if -T < mx < W + T and -T < my < H + T:
+            np.maximum(mouth_fade, smooth(T * .75, T * .3, np.hypot(xx - mx - bend_x, yy - my - bend_y)), out=mouth_fade)
+    mouth_fade = (mouth_fade * smooth(T * .02, -T * .02, dist))[..., None]
     covered = np.maximum(covered, water_a[..., 0])
     # Trees stay off the water, and off the strip just south of it that their crowns would hide.
     south = dist.copy()
@@ -565,7 +582,7 @@ if not is_land.all():
     # further out, so no piece's water shows a seam against its neighbour's.
     far = wet * smooth(.75, .3, blurred(1 - wet, T * .1))
     img = img * (1 - far[..., None]) + lag_tex * far[..., None]
-    shore = smooth(.55, 1., blurred(c_a, T * .11))[..., None]
+    shore = smooth(.55, 1., blurred(c_a, T * .11))[..., None] * (1 - mouth_fade)
     img = water * (1 - shore) + img * shore
 
 img = img[PAD * T:(MH - PAD) * T, PAD * T:(MW - PAD) * T]
