@@ -10,7 +10,7 @@
 // map (riverNet). A tile's picture is drawn from the stretches of its own tile and the eight round it.
 import { T } from './projection';
 import { noise, rnd, smooth } from './topdown-noise';
-import { image } from './topdown-terrain';
+import { image, pixels } from './topdown-terrain';
 
 /** The prefix of a river picture's name: `tdr:<x>:<y>:<what the rivers near it are, in short>`. */
 export const RIVER = 'tdr:';
@@ -48,8 +48,9 @@ export interface RiverNet {
   mouths: Map<number, Point>;
   /** What stands for the rivers near each tile that has any within a tile of it, by its index. */
   near: Map<number, string>;
-  /** Whether a tile is water. */
+  /** Whether a tile is water, and whether it is a lake. */
   water(x: number, y: number): boolean;
+  lake(x: number, y: number): boolean;
 }
 
 let net: RiverNet | null = null;
@@ -201,7 +202,7 @@ export function riverNet(
     near.set(i, (s >>> 0).toString(36));
   }
   if (fields.size > 4000) fields.clear();
-  net = { w, h, stretches, mouths: mouth, near, water };
+  net = { w, h, stretches, mouths: mouth, near, water, lake: (x, y) => codes[index(x, y)] === 'l' };
   return net;
 }
 
@@ -309,7 +310,8 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
   const [x, y] = [Number(xs), Number(ys)];
   const canvas = Object.assign(document.createElement('canvas'), { width: T, height: T });
   const n = net;
-  if (!n) return canvas;
+  // A river that runs through a lake is not seen in it.
+  if (!n || n.lake(x, y)) return canvas;
   if (!strip) {
     const img = await image('river-strip');
     const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height });
@@ -326,7 +328,8 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
       const m = x + dx >= 0 && x + dx < n.w ? n.mouths.get((y + dy) * n.w + x + dx) : undefined;
       if (m) mouths.push([m[0] * T, m[1] * T]);
     }
-  const wet = n.water(x, y);
+  const clear = mouths.length ? await pixels('tex-shallows') : null;
+  const SEA = clear?.w ?? 1;
   const g = canvas.getContext('2d')!;
   const out = g.createImageData(T, T);
   const o = out.data;
@@ -339,13 +342,19 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
       const across = f.across[i];
       // The ground's own grass overlaps the water's edge unevenly: no bank is drawn.
       const edge = Math.abs(across) + 0.22 * noise(wx / 0.07, wy / 0.07, 99) + 0.12 * noise(wx / 0.2, wy / 0.2, 100);
-      let water = smooth(1.02, 0.8, edge);
-      for (const [mx, my] of mouths) {
-        const d = Math.hypot(wx * T - mx, wy * T - my);
-        if (dist < T * 0.02) water *= 1 - smooth(T * 0.75, T * 0.3, d);
-      }
-      // Only land is greener beside a river.
-      const lush = wet ? 0 : 0.38 * smooth(T * 0.34, T * 0.02, dist + T * 0.1 * noise(wx / 1.1, wy / 1.1, 93));
+      const water = smooth(1.02, 0.8, edge);
+      let salt = 0;
+      for (const [mx, my] of mouths)
+        salt = Math.max(salt, smooth(T * 0.75, T * 0.3, Math.hypot(wx * T - mx, wy * T - my)));
+      // Only land is greener beside a river: less and less toward a tile of water.
+      const [lu, lv] = [wx - 0.5, wy - 0.5];
+      const [lx, ly] = [Math.floor(lu), Math.floor(lv)];
+      const dry = (ax: number, ay: number) => (ax < 0 || ay < 0 || ax >= n.w || ay >= n.h || n.water(ax, ay) ? 0 : 1);
+      const land =
+        (dry(lx, ly) * (1 - lu + lx) + dry(lx + 1, ly) * (lu - lx)) * (1 - lv + ly) +
+        (dry(lx, ly + 1) * (1 - lu + lx) + dry(lx + 1, ly + 1) * (lu - lx)) * (lv - ly);
+      const lush =
+        0.38 * smooth(0.5, 0.95, land) * smooth(T * 0.34, T * 0.02, dist + T * 0.1 * noise(wx / 1.1, wy / 1.1, 93));
       // The calm stretch where the channel is narrow, the deep one where it is wide.
       const deep = smooth(0.05, 0.07, f.width[i] / T);
       const sx = ((Math.floor(f.along[i] * STRIP) % strip.w) + strip.w) % strip.w;
@@ -353,8 +362,10 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
       const [a, b] = [((12 + row) * strip.w + sx) * 4, ((36 + row) * strip.w + sx) * 4];
       // The water over the greener land, as one colour and how much of it covers the ground.
       const cover = water + lush * (1 - water);
+      const seaAt = ((((y * T + py) % SEA) + SEA) % SEA) * SEA * 4 + ((((x * T + px) % SEA) + SEA) % SEA) * 4;
       for (let k = 0; k < 3; k++) {
-        const w = strip.data[a + k] * (1 - deep) + strip.data[b + k] * deep;
+        const fresh = strip.data[a + k] * (1 - deep) + strip.data[b + k] * deep;
+        const w = clear ? fresh * (1 - salt) + clear.d[seaAt + k] * salt : fresh;
         o[i * 4 + k] = cover > 0 ? (w * water + LUSH[k] * lush * (1 - water)) / cover : 0;
       }
       o[i * 4 + 3] = 255 * cover;

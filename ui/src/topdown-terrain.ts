@@ -48,6 +48,8 @@ const UNDER: Record<string, string> = {
   wetlandForest: 'marsh',
 };
 const WATERS: Record<string, string> = { ocean: 'o', highSeas: 'h', lake: 'l', greatRiver: 'l' };
+/** The most tiles a water enclosed by land has and is still drawn as a lake. */
+const POND = 6;
 /** Not explored, or off the map. */
 export const UNKNOWN = '?';
 
@@ -96,6 +98,32 @@ export function groundCodes(
       nx >= 0 && ny >= 0 && nx < w && ny < h && 'oh'.includes(codes[ny * w + nx] || '-');
     if (sea(x - 1, y) || sea(x + 1, y) || sea(x, y - 1) || sea(x, y + 1)) codes[i] = 'o';
   }
+  // A small water with land all round it is a lake, whatever the map calls it: it gets no beach and no surf.
+  const seen = new Uint8Array(w * h);
+  for (let start = 0; start < w * h; start++) {
+    if ((codes[start] !== 'o' && codes[start] !== 'h') || seen[start]) continue;
+    const pond = [start];
+    seen[start] = 1;
+    let open = false;
+    for (let q = 0; q < pond.length; q++) {
+      const [x, y] = [pond[q] % w, Math.floor(pond[q] / w)];
+      for (const [nx, ny] of [
+        [x - 1, y],
+        [x + 1, y],
+        [x, y - 1],
+        [x, y + 1],
+      ]) {
+        const n = ny * w + nx;
+        // Open water: it runs off the map, or to where the map is not yet known.
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h || codes[n] === UNKNOWN) open = true;
+        else if ((codes[n] === 'o' || codes[n] === 'h') && !seen[n]) {
+          seen[n] = 1;
+          pond.push(n);
+        }
+      }
+    }
+    if (!open && pond.length <= POND) for (const i of pond) codes[i] = 'l';
+  }
   for (let pass = 0; pass < 3; pass++)
     for (const i of relief) {
       if (codes[i]) continue;
@@ -112,6 +140,7 @@ export function groundCodes(
     }
   for (const i of relief) codes[i] ||= codeOfGround('grassland');
   latest = { w, h, codes: codes.join('') };
+  (globalThis as { __tdCodes?: unknown }).__tdCodes = latest;
   return latest.codes;
 }
 
@@ -213,13 +242,13 @@ const N = T + 2 * MARGIN;
 /** How strongly two grounds mix either side of their border. */
 const MIX = 0.6;
 
-interface Pixels {
+export interface Pixels {
   d: Uint8ClampedArray;
   w: number;
 }
 const pixelsOf = new Map<string, Promise<Pixels>>();
 /** A file's pixels. */
-const pixels = (name: string): Promise<Pixels> => {
+export const pixels = (name: string): Promise<Pixels> => {
   let p = pixelsOf.get(name);
   if (!p) {
     p = image(name).then((img) => {
@@ -335,6 +364,7 @@ const inTurn = <R>(work: () => R): Promise<R> => {
 
 /** How dark the shade is at its darkest. */
 const SHADE = 0.28;
+const SHADOW = [20, 30, 20];
 const hatPictures: (HTMLCanvasElement | null)[] = [null, null];
 /** A tile's shade: two tiles square, darkest in the middle, falling off evenly to nothing at the sides. */
 function hat(whole = false): HTMLCanvasElement {
@@ -348,9 +378,7 @@ function hat(whole = false): HTMLCanvasElement {
     for (let px = 0; px < 2 * T; px++) {
       const [u, v] = [1 - Math.abs(px + 0.5 - T) / T, 1 - Math.abs(py + 0.5 - T) / T];
       const i = (py * 2 * T + px) * 4;
-      data.data[i] = 20;
-      data.data[i + 1] = 30;
-      data.data[i + 2] = 20;
+      for (let k = 0; k < 3; k++) data.data[i + k] = SHADOW[k];
       data.data[i + 3] = 255 * (whole ? 1 : SHADE) * u * v;
     }
   g.putImageData(data, 0, 0);
@@ -405,7 +433,7 @@ export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
     cost(began, true);
     return canvas;
   }
-  const beach = wet || lake;
+  const beach = wet;
   const files = lands.map((r) => `tex-${GROUNDS[r]}`);
   files.push(...lands.filter((r) => r > 0).map((r) => `edge-${GROUNDS[r]}`));
   if (beach && lands.length) files.push('tex-desert', 'edge-coast');
@@ -450,10 +478,10 @@ export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
       for (let cy = cy0; cy <= cy1; cy++)
         for (let cx = cx0; cx <= cx1; cx++) {
           const four = round(cx, cy);
-          // Layer 0 is the sand under all land, and under a lake, which is inland and has no beach; layer i is ground
-          // i with every ground above it.
+          // Layer 0 is the sand under all land; layer i is ground i with every ground above it. A lake is inland:
+          // it has no beach, and the grounds round it run on under it.
           let k = 0;
-          for (let i = 0; i < 4; i++) if (rank(four[i]) >= layer || (layer === 0 && four[i] === 'l')) k += 1 << i;
+          for (let i = 0; i < 4; i++) if (rank(four[i]) >= layer || four[i] === 'l') k += 1 << i;
           if (k === 0) continue;
           // A ground is drawn at a corner only if one of the corner's tiles has it: otherwise every ground between
           // the lowest and the highest there would show as a fringe of the wrong colours round the top one.
@@ -525,28 +553,6 @@ export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
         const t = texAt(px, py);
         for (let k = 0; k < 3; k++) img[o + k] = (s < 0 ? 0 : sheet.d[s + k] * (1 - inner)) + sand.d[t + k] * inner;
       });
-      // Lakes lie under the grounds: grass and reeds grow over the water's edge, and there is no beach.
-      if (lake) {
-        const fresh = file('tex-freshwater');
-        const tiles = new Float32Array(H * H);
-        for (let hy = 0; hy < H; hy++)
-          for (let hx = 0; hx < H; hx++)
-            tiles[hy * H + hx] = code(Math.floor((wx0 + 2 * hx) / T), Math.floor((wy0 + 2 * hy) / T)) === 'l' ? 1 : 0;
-        const rim = blur(tiles, T * 0.12);
-        for (let i = 0; i < H * H; i++) covered[i] = smooth(0.3, 0.5, rim[i]);
-        each((_, px, py, o) => {
-          const r = sample(rim, px, py);
-          const a = smooth(0.3, 0.5, r);
-          // A pale line of shallow water at the bank, and damp ground round the lake.
-          const pale = 0.35 * (1 - smooth(0.5, 0.9, r));
-          const damp = 1 - 0.3 * smooth(0.05, 0.3, r) * (1 - a);
-          const t = texAt(px, py);
-          for (let k = 0; k < 3; k++) {
-            const w = fresh.d[t + k];
-            img[o + k] = img[o + k] * damp * (1 - a) + (w + (255 - w) * pale) * a;
-          }
-        });
-      }
     } else if (lands.length) {
       // No water near: the lowest ground here is under everything.
       const under = file(`tex-${GROUNDS[lands[0]]}`);
@@ -565,11 +571,12 @@ export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
       // Inside the ground the seamless texture; the painting only shows in a band along the edge.
       const small = halved(l.a);
       const within = blur(small, T * 0.13);
+      // Both blends are worked out from the pieces themselves, so that neither reaches further than the window.
+      const spread = blur(small, T * 0.16);
       for (let i = 0; i < H * H; i++)
         small[i] = Math.max(small[i], Math.min(1, Math.max(0, (within[i] - 0.72) / 0.25)));
       // The two grounds mix over a band either side of the edge, in patches, so the upper one grows out of the lower
       // one and does not lie on it like a cut-out: its colour seeps outward, and the lower ground shows through its rim.
-      const spread = blur(small, T * 0.2);
       if (beach)
         for (let hy = 0; hy < H; hy++)
           for (let hx = 0; hx < H; hx++) {
@@ -597,11 +604,47 @@ export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
         }
       });
     }
+    // A lake lies on the grounds, which run on under it: it has no beach, and the ground round it is damp.
+    if (lake && lands.length) {
+      const fresh = file('tex-freshwater');
+      const tiles = new Float32Array(H * H);
+      for (let hy = 0; hy < H; hy++)
+        for (let hx = 0; hx < H; hx++)
+          tiles[hy * H + hx] = code(Math.floor((wx0 + 2 * hx) / T), Math.floor((wy0 + 2 * hy) / T)) === 'l' ? 1 : 0;
+      const rim = blur(tiles, T * 0.12);
+      for (let i = 0; i < H * H; i++) covered[i] = Math.max(covered[i], smooth(0.35, 0.5, rim[i]));
+      each((_, px, py, o) => {
+        const r = sample(rim, px, py);
+        if (r < 0.02) return;
+        const a = smooth(0.35, 0.5, r);
+        // A pale line of shallow water at the bank.
+        const pale = 0.3 * (1 - smooth(0.45, 0.8, r));
+        const damp = 1 - 0.3 * smooth(0.1, 0.35, r) * (1 - a);
+        const t = texAt(px, py);
+        for (let k = 0; k < 3; k++) {
+          const w = fresh.d[t + k];
+          img[o + k] = img[o + k] * damp * (1 - a) + (w + (255 - w) * pale) * a;
+        }
+      });
+    }
+    // The shade of the nine tiles, on the land: each darkens the ground round its middle, fading to nothing a tile
+    // away, so that side by side they add up to an even shade (as shadeOver does for a plain tile).
+    if (shade.replaceAll('-', '') !== '')
+      each((_, px, py, o) => {
+        for (let n = 0; n < 9; n++) {
+          if (shade[n] === '-') continue;
+          const u = 1 - Math.abs(px + 0.5 - MARGIN - ((n % 3) - 0.5) * T) / T;
+          const v = 1 - Math.abs(py + 0.5 - MARGIN - (Math.floor(n / 3) - 0.5) * T) / T;
+          if (u <= 0 || v <= 0) continue;
+          const a = (shade[n] === 'm' ? 0.8 : 1) * SHADE * u * v;
+          for (let k = 0; k < 3; k++) img[o + k] = img[o + k] * (1 - a) + SHADOW[k] * a;
+        }
+      });
     // The sea: the high seas come in evenly over the ocean, and clear shallows lie toward the land. The beach sheet
     // paints the waterline itself (wet sand, foam, the first pale water); a little further out its painted water
     // becomes the sea's own shallows, so no piece's water shows a seam against its neighbour's.
     const sea = wet ? { ocean: file('tex-ocean'), high: file('tex-highSeas'), clear: file('tex-shallows') } : null;
-    const lagoon = sea && coast ? blur(coast, T * 0.2) : null;
+    const lagoon = sea && coast ? blur(coast, T * 0.16) : null;
     const shore = sea && coast ? blur(coast, T * 0.11) : null;
     let far: Float32Array | null = null;
     if (sea && water) {
@@ -637,8 +680,8 @@ export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
             reach =
               0.85 *
               smooth(
-                0.04,
-                0.4,
+                0.03,
+                0.6,
                 off * (1 + 0.45 * noise(wx / 1.3, wy / 1.3, 12) + 0.2 * noise(wx / 0.45, wy / 0.45, 13)),
               );
         }
@@ -653,7 +696,6 @@ export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
       }
     });
     g.putImageData(out, 0, 0);
-    if (rank(own) >= 0) shadeOver(g, shade);
     cost(began);
     return canvas;
   });

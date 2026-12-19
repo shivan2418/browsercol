@@ -41,6 +41,15 @@ if (at.length === 2) {
   );
   await new Promise((ok) => setTimeout(ok, 1500));
 }
+if (at.length === 2)
+  console.log(
+    await page.evaluate(([x, y]) => {
+      const c = (globalThis as unknown as { __tdCodes: { w: number; codes: string } }).__tdCodes;
+      let rows = '';
+      for (let dy = -5; dy <= 5; dy++) rows += `${c.codes.slice((y + dy) * c.w + x - 8, (y + dy) * c.w + x + 9)}\n`;
+      return rows;
+    }, at),
+  );
 const file = path.join(dist, '../.cache', arg('out', 'topdown-time.png'));
 fs.writeFileSync(file, await page.screenshot());
 console.log(file);
