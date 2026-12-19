@@ -55,8 +55,15 @@ const same = (a: Tile | null, b: Tile | null) => !!a && !!b && a[0] === b[0] && 
 async function pick(page: Page, kind: 'isometric' | 'topdown') {
   await page.selectOption('#map-view', kind);
   await page.waitForFunction((k) => (document.querySelector('#map-view') as HTMLSelectElement).value === k, kind);
-  // The map is drawn again, and the camera shown.
+  // The map is drawn again, and the camera shown. The painted Top-down ground takes a while on a big map: wait until
+  // no more of its tiles are being drawn.
   await sleep(1500);
+  const drawn = () => page.evaluate(() => (window as unknown as { __td?: { tiles: number } }).__td?.tiles ?? 0);
+  for (let last = -1, now = await drawn(); now !== last; now = await drawn()) {
+    last = now;
+    await sleep(1000);
+  }
+  await sleep(500);
 }
 
 /** A game of a preset (or a random map without one), up and on the player's turn. */

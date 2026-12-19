@@ -347,13 +347,20 @@ const deepPicture = (): Promise<HTMLCanvasElement> =>
 /** How much of the high seas' texture is over the ocean's, out at sea. */
 const DEEP = 0.75;
 
+/** Let the page have a turn. A message comes back at once; a timer of no time would wait four milliseconds. */
+const pause = (): Promise<void> =>
+  new Promise((ok) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => ok();
+    channel.port2.postMessage(0);
+  });
 let queue: Promise<unknown> = Promise.resolve();
 let breathed = 0;
 /** One tile's picture at a time, and a pause for the page between them when they have taken a while. */
 const inTurn = <R>(work: () => R): Promise<R> => {
   const next = queue.then(async () => {
     if (performance.now() - breathed > 12) {
-      await new Promise((ok) => setTimeout(ok, 0));
+      await pause();
       breathed = performance.now();
     }
     return work();
