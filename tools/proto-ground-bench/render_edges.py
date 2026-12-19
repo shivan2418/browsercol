@@ -302,7 +302,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     for fy in range(FH):
         for fx in range(FW):
             if RIV[fy][fx]:
-                pos[(fx, fy)] = (fx + .5 + rr.uniform(-.27, .27), fy + .5 + rr.uniform(-.27, .27))
+                pos[(fx, fy)] = (fx + .5 + rr.uniform(-.1, .1), fy + .5 + rr.uniform(-.1, .1))   # near the tile's middle
                 adj[(fx, fy)], major[(fx, fy)] = [], bool(RIV[fy][fx] & 16)
     for (fx, fy) in list(adj):
         for b, (dx, dy) in enumerate(DIRS):
@@ -343,8 +343,9 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
         if parent[a] is not None:
             acc[parent[a]] += acc[a]
     def half(a):                                                   # half the channel's width at this tile, in tiles
-        h = .028 + .008 * acc[a] ** .5
-        return min(.075, max(h, .055) if major[a] else h)
+        h = (.028 + .008 * acc[a] ** .5) * RW
+        return min(.075 * RW, max(h, .055 * RW) if major[a] else h)
+    RW = float(opt.get('rwide', 1.4))
     dist = np.full((H, W), 1e3, np.float32)                        # pixels from the water's edge; below 0 is water
     along = np.zeros((H, W), np.float32)                           # pixels along the river, counted from its mouth
     across = np.zeros((H, W), np.float32)                          # -1 and 1 are the two water's edges, 0 midstream
@@ -356,8 +357,11 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     width = np.zeros((H, W), np.float32)                           # half the channel's width here, in pixels
 
     # A slow sideways drift bends the whole channel, so a run of tiles in a row is never a ruled line.
-    bend_x = T * (.2 * noise(1.5, 94) + .1 * noise(.6, 95))
-    bend_y = T * (.2 * noise(1.5, 96) + .1 * noise(.6, 97))
+    # The river keeps to the middle of its tiles, so it is easy to read; a small zigzag keeps it from being a canal.
+    ZIG = float(opt.get('zig', .05))
+    SWING, WAVE = float(opt.get('swing', .075)), float(opt.get('wave', .6))   # the zigzag: how far, how long (tiles)
+    bend_x = T * ZIG * (noise(.7, 94) + .35 * noise(.3, 95))
+    bend_y = T * ZIG * (noise(.7, 96) + .35 * noise(.3, 97))
 
     def stamp(px, py, hw, s_here, tx, ty, f=1.):
         iy, ix = int(min(max(py, 0), H - 1)), int(min(max(px, 0), W - 1))
@@ -388,7 +392,10 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
         for t in np.linspace(0, 1, n):
             u = 1 - t
             tx, ty = 2 * u * (cx - ax) + 2 * t * (bx - cx), 2 * u * (cy - ay) + 2 * t * (by - cy)
-            stamp(u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by,
+            s_t = s0 + (s1 - s0) * t
+            ln = max(1e-6, float(np.hypot(tx, ty)))
+            sw = SWING * T * np.sin(2 * np.pi * s_t / WAVE)        # side to side as it goes
+            stamp(u * u * ax + 2 * u * t * cx + t * t * bx - ty / ln * sw, u * u * ay + 2 * u * t * cy + t * t * by + tx / ln * sw,
                   (u * u * w0 + 2 * u * t * wc + t * t * w1) * T, (s0 + (s1 - s0) * t) * T, tx, ty,
                   min(1., t / .7) if source else 1.)
 
@@ -407,7 +414,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
         if not ups:                                                # a source: the channel starts as a trickle
             # It does not taper to a spike: it keeps its width and bends.
             m_ = mid(pos[a], end)
-            k_ = rr.uniform(.25, .45) * rr.choice([-1, 1])
+            k_ = rr.uniform(.1, .2) * rr.choice([-1, 1])
             bent = (m_[0] + k_ * (end[1] - pos[a][1]), m_[1] - k_ * (end[0] - pos[a][0]))
             curve(pos[a], bent, end, ha * .8, ha * .8, hend, sa, s_end)
             px_, py_ = px_of(pos[a])                               # it rises from a small spring pool, not a point
@@ -417,8 +424,6 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
         for n in ups:
             hn = (ha + half(n)) / 2
             via = pos[a]
-            if n != main:                                          # a tributary swings upstream first, and joins at a slant
-                via = (pos[a][0] + .2 * (pos[main][0] - pos[a][0]), pos[a][1] + .2 * (pos[main][1] - pos[a][1]))
             curve(mid(pos[a], pos[n]), via, end, hn, max(hn, ha * .9), hend, (sa + far_up[n]) / 2, s_end)
     # The painted strip (art/river-strips.png: three straight stretches of river with their banks) runs along the
     # channel: along the river is along the strip, and the strip's water is squeezed between the channel's edges.
@@ -452,7 +457,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     edge = np.abs(across) + .22 * noise(.07, 99) + .12 * noise(.2, 100)
     water_a = water_a * smooth(1.02, .8, edge)[..., None] * smooth(.05, .9, rise)[..., None]
     rgb = look[..., :3]
-    rgb = (rgb * .7 + rgb.mean(-1, keepdims=True) * .3) * np.array([.7, .84, .88], np.float32)   # duller and darker than the sea
+    rgb = (rgb * .85 + rgb.mean(-1, keepdims=True) * .15) * np.array([.8, .92, .96], np.float32)   # a little duller and darker than the sea
     img = img * (1 - water_a) + rgb * water_a
     # At a mouth the sea comes a little way up the channel, so the river opens into it.
     mouth_fade = np.zeros((H, W), np.float32)
