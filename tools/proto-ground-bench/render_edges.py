@@ -207,7 +207,7 @@ desert = wide(grid == 'd', .3)[..., None]                    # real desert tiles
 cold = cold * (1 - desert) * (grid != 'd').any()
 shingle = lambda c: c * (1 - cold) + c.mean(-1, keepdims=True) * np.array([.8, .82, .84], np.float32) * cold
 c_rgb, c_a, c_painted = pieces(is_land.tolist(), 'edge-coast.png', 'guide-coast.png')
-c_in = np.clip((blurred(c_a, T * .13) - .72) / .25, 0, 1)[..., None]
+c_in = smooth(.45, .8, blurred(rounded(is_land, wobble=0, off=-.12), T * .08))[..., None]   # well inside the land: the plain texture
 img = shingle(np.where((c_rgb.sum(-1, keepdims=True) > 0) & c_painted, c_rgb * (1 - c_in) + sand * c_in, sand))
 
 # --- lakes lie under the grounds: grass and reeds grow over the water's edge, and there is no beach ---------------------
@@ -249,12 +249,10 @@ if not is_land.all():
     lagoon = smooth(.06, .5, blurred(c_a, T * .42) * reach)[..., None]
     water = water * (1 - .28 * smooth(.03, .5, near)[..., None]) + lag_tex * (.28 * smooth(.03, .5, near)[..., None])
     water = water * (1 - .85 * lagoon) + lag_tex * (.85 * lagoon)
-    band = smooth(.12, .6, blurred(c_a, T * .12) * (.9 + .3 * noise(.5, 14)))[..., None]   # sand under the last of the water
-    under = sand * .5 + lag_tex * .62
-    water = water * (1 - .8 * band) + under * (.8 * band)
-    foam = smooth(.32, .5, blurred(c_a, T * .035)) * smooth(-.25, .25, noise(.45, 23) + .6 * noise(.14, 24))
-    water = water + (1 - water) * (.8 * foam)[..., None]
-    shore = smooth(.4, .6, blurred(c_a, max(.6, T * .012)))[..., None]
+    # The sheet paints the waterline itself: wet sand, foam and the first shallow water. It fades out into the sea.
+    wet = smooth(.02, .2, img[..., 2] - img[..., 0])[..., None]              # the sheet's painted water: bluer than sand
+    img = img * (1 - .45 * wet) + lag_tex * (.45 * wet)                       # pulled toward the sea's own shallows
+    shore = smooth(.55, 1., blurred(c_a, T * .11))[..., None]
     img = water * (1 - shore) + img * shore
 
 img = img[PAD * T:(MH - PAD) * T, PAD * T:(MW - PAD) * T]
