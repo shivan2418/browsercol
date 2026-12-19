@@ -215,7 +215,7 @@ if is_lake.any():
     lake = 1 - rounded(~is_lake, seed=41, n=3, off=-.12, fine=.03)   # a little larger than the hole in the grounds
     depth = smooth(.5, .95, wide(is_lake, .7))[..., None]
     lw = tex('lake', 8) * np.array([.8, .92, .97], np.float32)
-    lw = lw * (1 - .7 * depth) + tex('ocean', 8) * (.7 * depth)
+    lw = lw * (1 - .4 * depth) + tex('ocean', 8) * np.array([.75, 1.05, .95], np.float32) * (.4 * depth)   # fresh water: greener than the sea
     rim = blurred(lake, T * .07)
     lw = lw + (1 - lw) * (.35 * (1 - smooth(.5, .9, rim)))[..., None]          # a pale line of shallow water at the bank
     img = img * (1 - .3 * smooth(.05, .5, rim) * (1 - lake))[..., None]           # damp ground round the lake
@@ -244,15 +244,16 @@ if not is_land.all():
     near = wide(is_land, .75)
     deep = smooth(.3, .7, wide(grid == 'h', 1.6) + .08 * noise(2.5, 17))[..., None]
     water = tex('ocean', 8) * (1 - .75 * deep) + tex('highSeas', 8) * (.75 * deep)
-    shallow = smooth(.03, .5, near + .04 * noise(.9, 9))[..., None]
-    turq = np.array([.24, .66, .72], np.float32) * (.75 + .5 * tex('lake', 8).mean(-1, keepdims=True))
-    water = water * (1 - .7 * shallow) + turq * (.7 * shallow)
-    lagoon = smooth(.05, .55, blurred(c_a, T * .4) + .05 * noise(.7, 12))    # turquoise well off the beach
-    water = water + (np.array([.25, .72, .76], np.float32) - water) * (.6 * lagoon)[..., None]
-    band = smooth(.1, .62, blurred(c_a, T * .13))                           # sand showing through the last of the water
-    water = water + (np.array([.72, .9, .82], np.float32) - water) * (.8 * band)[..., None]
-    foam = smooth(.3, .5, blurred(c_a, T * .04)) * smooth(-.3, .2, noise(.4, 23) + .5 * noise(.13, 24))
-    water = water + (1 - water) * (.85 * foam)[..., None]
+    lag_tex = tex('lake', 8) * np.array([.72, 1.02, 1.06], np.float32)        # the lake texture as clear shallow water
+    reach = 1 + .45 * noise(1.3, 12) + .2 * noise(.45, 13)                     # how far the shallows run out varies
+    lagoon = smooth(.06, .5, blurred(c_a, T * .42) * reach)[..., None]
+    water = water * (1 - .28 * smooth(.03, .5, near)[..., None]) + lag_tex * (.28 * smooth(.03, .5, near)[..., None])
+    water = water * (1 - .85 * lagoon) + lag_tex * (.85 * lagoon)
+    band = smooth(.12, .6, blurred(c_a, T * .12) * (.9 + .3 * noise(.5, 14)))[..., None]   # sand under the last of the water
+    under = sand * .5 + lag_tex * .62
+    water = water * (1 - .8 * band) + under * (.8 * band)
+    foam = smooth(.32, .5, blurred(c_a, T * .035)) * smooth(-.25, .25, noise(.45, 23) + .6 * noise(.14, 24))
+    water = water + (1 - water) * (.8 * foam)[..., None]
     shore = smooth(.4, .6, blurred(c_a, max(.6, T * .012)))[..., None]
     img = water * (1 - shore) + img * shore
 
