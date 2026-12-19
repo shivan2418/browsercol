@@ -287,22 +287,24 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'sheet':
         img = img * (1 - lay_a[..., None]) + col * lay_a[..., None]
         covered = np.maximum(covered, lay_a)
 
-# --- forests: single trees from the earlier sprite library, scattered thickly and drawn back to front ----------------
-# Every tree is whole, so nothing is cut at a tile border, and a wood's edge is simply where the trees thin out.
-SPECIES = {'coniferForest': ['fir'], 'borealForest': ['boreal'], 'broadleafForest': ['oak'] * 9 + ['autumn'],
-           'mixedForest': ['oak'] * 6 + ['fir'] * 6 + ['autumn'], 'tropicalForest': ['palm', 'jungle'], 'rainForest': ['jungle'],
+# --- forests, hills and mountains: single sprites from the earlier libraries, scattered and drawn back to front -------
+# Every tree and hill is whole, so nothing is cut at a tile border, and a wood's edge is simply where the trees thin out.
+SPECIES = {'coniferForest': ['fir'], 'borealForest': ['boreal'], 'broadleafForest': ['oak'] * 24 + ['autumn'],
+           'mixedForest': ['oak', 'fir'], 'tropicalForest': ['palm', 'jungle'], 'rainForest': ['jungle'],
            'scrubForest': ['scrub'], 'wetlandForest': ['swamp']}
 SPACING = {'scrubForest': .3, 'borealForest': .22, 'wetlandForest': .22}          # tiles between trees; default below
-TREES = HERE / 'art' / 'trees'
+TREES, RELIEF = HERE / 'art' / 'trees', HERE / 'art' / 'relief'
 if spec.startswith('usa:') and opt.get('forest', 'trees') == 'trees':
     trng = np.random.default_rng(11)
-    todo = []
+    todo = []                                                      # (y of the base, x, file, scale, flipped, kind)
     shade = np.zeros((H, W), np.float32)
+    # Big woods have clearings and thin patches: a slow noise lowers how thickly trees stand.
+    thick = .25 + .75 * smooth(-.8, -.3, noise(2.2, 81) + .45 * noise(.7, 82))
     for name, species in SPECIES.items():
         mask = np.array([[n == name for n in row] for row in ORIG])
         if not mask.any():
             continue
-        soft = blurred(rounded(mask, seed=71, n=3, fine=.04), T * .09)
+        soft = blurred(rounded(mask, seed=71, n=3, fine=.04), T * .09) * thick
         shade = np.maximum(shade, blurred(soft, T * .12))
         files = [f for sp in species for f in sorted(TREES.glob(f'{sp}-*.png'))]
         step = SPACING.get(name, .17) * float(opt.get('spacing', 1))
@@ -311,20 +313,45 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'trees':
                 x, y = (gx + trng.uniform(-.45, .45) * step) * T, (gy + trng.uniform(-.45, .45) * step) * T
                 if not (0 <= x < W and 0 <= y < H) or soft[int(y), int(x)] < trng.uniform(.35, .75):
                     continue
-                todo.append((y, x, files[trng.integers(len(files))], trng.uniform(.8, 1.15), trng.random() < .5))
-    img = img * (1 - .28 * shade[..., None])                       # the forest floor is in shade
+                todo.append((y, x, files[trng.integers(len(files))], trng.uniform(.8, 1.15), trng.random() < .5, 'tree'))
+    # Hills and mountains: a few overlapping mounds or peaks a tile, of clearly different sizes.
+    for name, stem, step, lo, hi in (('hills', 'hill', .42, .6, 1.25), ('mountains', 'mountain', .56, .85, 1.7)):
+        mask = np.array([[n == name for n in row] for row in ORIG])
+        if not mask.any():
+            continue
+        soft = blurred(rounded(mask, seed=75, n=3, fine=.04), T * .09)
+        if name == 'mountains':
+            shade = np.maximum(shade, .8 * blurred(soft, T * .15))
+        files = sorted(RELIEF.glob(f'{stem}*.png'))
+        for gy in np.arange(0, MH, step):
+            for gx in np.arange(0, MW, step):
+                x, y = (gx + trng.uniform(-.4, .4) * step) * T, (gy + trng.uniform(-.4, .4) * step) * T
+                if not (0 <= x < W and 0 <= y < H) or soft[int(y), int(x)] < trng.uniform(.4, .6):
+                    continue
+                todo.append((y, x, files[trng.integers(len(files))], trng.uniform(lo, hi), trng.random() < .5, stem))
+    img = img * (1 - .28 * shade[..., None])                       # the forest floor, and a mountain's foot, are in shade
+    ground = np.asarray(Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(T * .3)), np.float32)
     canvas = Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)).convert('RGBA')
     cache = {}
-    K = float(opt.get('tree', .44)) * T / 180                      # a 180-pixel sprite stands this many tiles tall
-    for y, x, f, sc, flip in sorted(todo, key=lambda t: t[0]):
+    SIZE = {'tree': float(opt.get('tree', .44)) * T / 180,        # a 180-pixel tree stands this many tiles tall
+            'hill': .8 * T / 150, 'mountain': .95 * T / 150}       # a 150-pixel mound or massif is this many tiles wide
+    for y, x, f, sc, flip, kind in sorted(todo, key=lambda t: t[0]):
         key_ = (f, round(sc * 6), flip)
         if key_ not in cache:
             im = Image.open(f).convert('RGBA')
-            im = im.resize((max(2, round(im.width * K * key_[1] / 6)), max(2, round(im.height * K * key_[1] / 6))), Image.LANCZOS)
+            k = SIZE[kind] * key_[1] / 6
+            im = im.resize((max(2, round(im.width * k)), max(2, round(im.height * k))), Image.LANCZOS)
             cache[key_] = im.transpose(Image.FLIP_LEFT_RIGHT) if flip else im
         im = cache[key_]
-        canvas.alpha_composite(im, (max(0, int(x - im.width / 2)), max(0, int(y - im.height * .93))),
-                               (max(0, -int(x - im.width / 2)), max(0, -int(y - im.height * .93))))
+        if kind == 'hill':                                         # a hill takes the colour of the ground it stands on
+            a = np.asarray(im, np.float32)
+            own = (a[..., :3] * a[..., 3:]).sum((0, 1)) / max(1, a[..., 3].sum())
+            gain = 1 + .85 * (ground[int(y), int(x)] / np.maximum(own, 1) - 1)
+            a[..., :3] = np.clip(a[..., :3] * gain, 0, 255)
+            im = Image.fromarray(a.astype(np.uint8), 'RGBA')
+        up = .93 if kind == 'tree' else .8
+        canvas.alpha_composite(im, (max(0, int(x - im.width / 2)), max(0, int(y - im.height * up))),
+                               (max(0, -int(x - im.width / 2)), max(0, -int(y - im.height * up))))
     img = np.asarray(canvas.convert('RGB'), np.float32) / 255
     covered = np.maximum(covered, smooth(.2, .6, shade))
 
