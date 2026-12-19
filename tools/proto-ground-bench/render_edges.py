@@ -359,7 +359,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     # A slow sideways drift bends the whole channel, so a run of tiles in a row is never a ruled line.
     # The river keeps to the middle of its tiles, so it is easy to read; a small zigzag keeps it from being a canal.
     ZIG = float(opt.get('zig', .05))
-    SWING, WAVE = float(opt.get('swing', .075)), float(opt.get('wave', .6))   # the zigzag: how far, how long (tiles)
+    SWING, WAVE = float(opt.get('swing', .06)), float(opt.get('wave', .85))   # the zigzag: how far, how long (tiles)
     bend_x = T * ZIG * (noise(.7, 94) + .35 * noise(.3, 95))
     bend_y = T * ZIG * (noise(.7, 96) + .35 * noise(.3, 97))
 
@@ -381,6 +381,8 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
         # Inside the water the strip is squeezed to the channel's width; the bank beyond keeps its own size.
         across[ya:yb, xa:xb][nearer] = (side * np.where(d < hw, d / hw, 1 + (d - hw) / (T * .075)))[nearer]
 
+    swing_amp = np.clip(1 + .8 * noise(1.6, 101), .75, 1.5)
+
     def px_of(p):
         return (p[0] - x0 + PAD) * T, (p[1] - y0 + PAD) * T
 
@@ -394,7 +396,11 @@ if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
             tx, ty = 2 * u * (cx - ax) + 2 * t * (bx - cx), 2 * u * (cy - ay) + 2 * t * (by - cy)
             s_t = s0 + (s1 - s0) * t
             ln = max(1e-6, float(np.hypot(tx, ty)))
-            sw = SWING * T * np.sin(2 * np.pi * s_t / WAVE)        # side to side as it goes
+            qx, qy = u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by
+            # Side to side as it goes; how far, and how long each swing is, change along the way.
+            strong = swing_amp[int(min(max(qy, 0), H - 1)), int(min(max(qx, 0), W - 1))]
+            w_t = u * u * w0 + 2 * u * t * wc + t * t * w1          # a wide river swings further, or it would look straight
+            sw = SWING * T * strong * max(1., w_t / .06) * np.sin(2 * np.pi * s_t / WAVE + 1.9 * np.sin(2 * np.pi * s_t / (WAVE * 2.7)) + .8 * np.sin(2 * np.pi * s_t / (WAVE * 1.37)))
             stamp(u * u * ax + 2 * u * t * cx + t * t * bx - ty / ln * sw, u * u * ay + 2 * u * t * cy + t * t * by + tx / ln * sw,
                   (u * u * w0 + 2 * u * t * wc + t * t * w1) * T, (s0 + (s1 - s0) * t) * T, tx, ty,
                   min(1., t / .7) if source else 1.)
