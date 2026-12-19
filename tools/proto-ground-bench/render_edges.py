@@ -1,12 +1,17 @@
-"""PROTOTYPE (throwaway): ground joins from painted edge sheets, one sheet per ground.
+"""PROTOTYPE (throwaway): ground joins from painted edge sheets, one sheet per ground, plus a coast.
 
 Tiles stay on the grid. Grounds have a fixed order; each one is drawn over the ones below it. Inside, a ground is
 its seamless texture; along its border it is a piece cut from its painted edge sheet (art/edge-<ground>.png, a
 shape painted on magenta over layout.txt, see guide.py). Pieces are dual-grid cells: one per tile corner, chosen
 by which of the four tiles round that corner have the ground. A ground with no sheet yet uses the bare guide.
 
-Usage: python3 render_edges.py <out.png> [map=all|pair] [T=64] [grid=1] [shadow=.18] [only=grassland,plains]
+Sand lies under all land. The shore is the land's rounded outline pushed a little way out into the water tiles,
+so a strip of that sand shows between a ground's edge and the sea: the beach.
+
+Usage: python3 render_edges.py <out.png> [map=all|pair|usa:x0,y0,w,h] [T=64] [grid=1] [shadow=.18]
+Ground only: forests are drawn as their base ground, hills and mountains as the ground around them.
 """
+import json
 import sys
 from pathlib import Path
 
@@ -14,7 +19,8 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 HERE = Path(__file__).resolve().parent
-LAY = Path('/home/emil/freecol-online-worktrees/proto-topdown-style-a/tools/proto-frame2-ground/layers')
+OLD = Path('/home/emil/freecol-online-worktrees/proto-topdown-style-a/tools/proto-frame2-ground')
+LAY = OLD / 'layers'
 SHEET = (HERE / 'layout.txt').read_text().split()
 G = len(SHEET)
 MAPS = {'pair': """
@@ -46,23 +52,95 @@ gggggggggpggggggggggsssggg"""}
 # Lowest first: each ground lies over the ones before it.
 ORDER = [('d', 'desert'), ('t', 'tundra'), ('p', 'plains'), ('r', 'prairie'), ('s', 'savannah'), ('g', 'grassland'),
          ('m', 'marsh'), ('w', 'swamp'), ('a', 'arctic')]
+WATER = {'ocean': 'o', 'highSeas': 'h', 'lake': 'l'}
+BASE_OF = {'borealForest': 'tundra', 'broadleafForest': 'prairie', 'coniferForest': 'grassland', 'mixedForest': 'plains',
+           'rainForest': 'swamp', 'scrubForest': 'desert', 'tropicalForest': 'savannah', 'wetlandForest': 'marsh'}
 
 out = sys.argv[1]
 opt = dict(a.split('=') for a in sys.argv[2:])
-MAP = MAPS[opt.get('map', 'all')].split()
 T = int(opt.get('T', 64))
 SHADOW = float(opt.get('shadow', .18))
-ONLY = opt.get('only', '').split(',') if opt.get('only') else None
+PAD = 1                                    # a tile of margin, drawn and cropped off, so the picture's edge is honest
+spec = opt.get('map', 'all')
+if spec.startswith('usa:'):
+    x0, y0, w, h = map(int, spec[4:].split(','))
+    full = json.load(open(OLD / 'usa-names.json'))['tiles']
+    FH, FW = len(full), len(full[0])
+    code = {n: c for c, n in ORDER} | WATER
+    land_names = [n for _, n in ORDER]
+    names = [[BASE_OF.get(full[min(max(y, 0), FH - 1)][min(max(x, 0), FW - 1)], full[min(max(y, 0), FH - 1)][min(max(x, 0), FW - 1)])
+              for x in range(x0 - PAD, x0 + w + PAD)] for y in range(y0 - PAD, y0 + h + PAD)]
+    for _ in range(3):                     # hills and mountains take the commonest ground around them
+        for y in range(len(names)):
+            for x in range(len(names[0])):
+                if names[y][x] in ('hills', 'mountains'):
+                    near = [names[yy][xx] for yy in range(max(0, y - 1), min(len(names), y + 2))
+                            for xx in range(max(0, x - 1), min(len(names[0]), x + 2)) if names[yy][xx] in land_names]
+                    if near:
+                        names[y][x] = max(set(near), key=near.count)
+    MAP = [''.join(code.get(n, 'g') for n in row) for row in names]
+else:
+    rows = MAPS[spec].split()
+    MAP = [r[0] * PAD + r + r[-1] * PAD for r in [rows[0]] * PAD + rows + [rows[-1]] * PAD]
 MH, MW = len(MAP), len(MAP[0])
 assert all(len(r) == MW for r in MAP), [len(r) for r in MAP]
 H, W = MH * T, MW * T
 rng = np.random.default_rng(5)
+grid = np.array([list(r) for r in MAP])
 
 
 def tex(name, tiles=6):
     px = tiles * T
-    t = np.asarray(Image.open(LAY / f'{name}.png').convert('RGB').resize((px, px), Image.LANCZOS), np.float32) / 255
-    return np.tile(t, (H // px + 1, W // px + 1, 1))[:H, :W]
+    own = HERE / 'art' / f'tex-{name}.png'
+    t = Image.open(own if own.exists() else LAY / f'{name}.png').convert('RGB').resize((px, px), Image.LANCZOS)
+    return np.tile(np.asarray(t, np.float32) / 255, (H // px + 1, W // px + 1, 1))[:H, :W]
+
+
+def noise(wavelength, seed, px_per_tile=None):
+    """Smooth value noise in -1..1, `wavelength` in tiles."""
+    p = px_per_tile or T
+    hh, ww = MH * p, MW * p
+    px = max(2, int(wavelength * p))
+    g = np.random.default_rng(seed).random((-(-hh // px) + 3, -(-ww // px) + 3)).astype(np.float32)
+    big = Image.fromarray(g, 'F').resize((g.shape[1] * px, g.shape[0] * px), Image.BICUBIC)
+    return np.asarray(big)[px:px + hh, px:px + ww] * 2 - 1
+
+
+def smooth(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def blurred(a, r):
+    return np.asarray(Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r)), np.float32) / 255
+
+
+def wide(mask, sigma_tiles):
+    """A tile mask blurred over `sigma_tiles`, at picture size: 'how much of this is nearby'."""
+    small = Image.fromarray((mask * 255).astype(np.uint8)).resize((MW * 8, MH * 8), Image.NEAREST)
+    return np.asarray(small.filter(ImageFilter.GaussianBlur(sigma_tiles * 8)).resize((W, H), Image.BILINEAR), np.float32) / 255
+
+
+def rounded(mask, wobble=.12, seed=31):
+    """The rounded outline of a tile mask, as in guide.py: it crosses each tile edge at its midpoint."""
+    P = T * 2
+    yy, xx = np.mgrid[0:MH * P, 0:MW * P]
+    u, v = (xx + .5) / P - .5, (yy + .5) / P - .5
+    cx, cy = np.floor(u).astype(int), np.floor(v).astype(int)
+    fx, fy = u - cx, v - cy
+    win = np.sin(np.pi * fx) * np.sin(np.pi * fy)
+    fx, fy = fx + wobble * win * noise(.55, seed, P), fy + wobble * win * noise(.55, seed + 1, P)
+    g = lambda y, x: mask[np.clip(y, 0, MH - 1), np.clip(x, 0, MW - 1)]
+    tl, tr, bl, br = g(cy, cx), g(cy, cx + 1), g(cy + 1, cx), g(cy + 1, cx + 1)
+    disc = lambda ax, ay: ((fx - ax) ** 2 + (fy - ay) ** 2) < .25
+    d = [disc(0, 0), disc(1, 0), disc(0, 1), disc(1, 1)]
+    n = tl.astype(int) + tr + bl + br
+    one = (tl & d[0]) | (tr & d[1]) | (bl & d[2]) | (br & d[3])
+    three = ~((~tl & d[0]) | (~tr & d[1]) | (~bl & d[2]) | (~br & d[3]))
+    adj = np.where(tl & tr, fy < .5, np.where(bl & br, fy >= .5, np.where(tl & bl, fx < .5, fx >= .5)))
+    diag = (tl & br & ~tr & ~bl) | (tr & bl & ~tl & ~br)
+    inside = np.where(n == 4, True, np.where(n == 3, three, np.where((n == 1) | diag, one, np.where(n == 2, adj, False))))
+    return np.asarray(Image.fromarray((inside * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS), np.float32) / 255
 
 
 def key(sheet):
@@ -83,10 +161,6 @@ def case(m, x, y):
     return g(y, x) * 1 + g(y, x + 1) * 2 + g(y + 1, x) * 4 + g(y + 1, x + 1) * 8
 
 
-def blurred(a, r):
-    return np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r)), np.float32) / 255
-
-
 smask = [[c == 'X' for c in r] for r in SHEET]
 variants = {}
 for sy in range(G - 1):
@@ -94,15 +168,22 @@ for sy in range(G - 1):
         variants.setdefault(case(smask, sx, sy), []).append((sx, sy))
 
 letters = [c for c, _ in ORDER]
-img = tex(ORDER[0][1])
+is_land = np.isin(grid, letters)
+# --- sand under all land, grey shingle where it is cold -------------------------------------------------------------
+img = tex('desert')
+cold = smooth(.25, .6, wide(np.isin(grid, ['a', 't']), .6))[..., None]
+img = img * (1 - cold) + img.mean(-1, keepdims=True) * np.array([.8, .82, .84], np.float32) * cold * (grid != 'd').any()
+desert = wide(grid == 'd', .3)[..., None]                    # real desert tiles keep their sand whatever is near
+img = img * (1 - desert) + tex('desert') * desert
+
+# --- the grounds, lowest first -------------------------------------------------------------------------------------
 for i, (ch, name) in enumerate(ORDER[1:], 1):
-    if not any(ch in row for row in MAP):
+    if not (grid == ch).any():
         continue
     # A ground also lies under every ground above it, so an upper ground's edge shows this one beneath.
-    here = set(letters[i:])
-    mask = [[c in here for c in row] for row in MAP]
+    mask = np.isin(grid, letters[i:]).tolist()
     path = HERE / 'art' / f'edge-{name}.png'
-    painted = path.exists() and (ONLY is None or name in ONLY)
+    painted = path.exists()
     sheet = Image.open(path if painted else HERE / 'art' / 'guide-grassland.png')
     S = sheet.width / G
     rgb, alpha = key(sheet)
@@ -133,9 +214,26 @@ for i, (ch, name) in enumerate(ORDER[1:], 1):
     img = img * (1 - SHADOW * sh[..., None] * (1 - lay_a[..., None]))
     img = img * (1 - lay_a[..., None]) + col * lay_a[..., None]
 
+# --- water and coast -----------------------------------------------------------------------------------------------
+if not is_land.all():
+    f = blurred(rounded(is_land), T * .2)                   # the shore is where this crosses SHORE: a bit out to sea
+    SHORE = .12
+    near = wide(is_land, .75)
+    deep = smooth(.25, .8, wide(grid == 'h', .8))[..., None]
+    water = tex('ocean', 8) * (1 - .75 * deep) + tex('highSeas', 8) * (.75 * deep)
+    shallow = smooth(.03, .5, near + .04 * noise(.9, 9))[..., None]
+    turq = np.array([.24, .66, .72], np.float32) * (.75 + .5 * tex('lake', 8).mean(-1, keepdims=True))
+    water = water * (1 - .8 * shallow) + turq * (.8 * shallow)
+    surf = smooth(.035, SHORE - .015, f)
+    water = water + (1 - water) * (.85 * surf)[..., None]
+    img = img * (1 - .25 * (1 - smooth(SHORE, SHORE + .14, f))[..., None])         # wet sand at the waterline
+    shore = smooth(SHORE - .012, SHORE + .012, f)[..., None]
+    img = water * (1 - shore) + img * shore
+
+img = img[PAD * T:(MH - PAD) * T, PAD * T:(MW - PAD) * T]
 if opt.get('grid') == '1':
     img = img.copy()
     img[::T] *= .75
     img[:, ::T] *= .75
 Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)).save(out)
-print(out, W, H)
+print(out, img.shape[1], img.shape[0])
