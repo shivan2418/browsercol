@@ -15,7 +15,10 @@ export const setPaintedGround = (next: boolean): void => {
   on = next;
 };
 
-/** The prefix of a painted ground tile's name: `td:<x>:<y>:<nine codes, row by row, the tile's own in the middle>`. */
+/**
+ * The prefix of a painted ground tile's name: `td:<x>:<y>:<nine codes, row by row, the tile's own in the middle>:<the
+ * same nine tiles' shade>`.
+ */
 export const PAINTED = 'td:';
 
 /** The grounds, lowest first, by the last word of the tile type's id. Their code is their place here, as a letter. */
@@ -54,7 +57,7 @@ const rank = (code: string) => {
 };
 
 /** The last word of a tile type's id: `model.tile.mixedForest` is `mixedForest`. */
-const nameOf = (id: string) => id.slice(id.lastIndexOf('.') + 1);
+export const nameOf = (id: string) => id.slice(id.lastIndexOf('.') + 1);
 
 /**
  * Every tile's code, row by row: its ground's, its water's, or UNKNOWN. A forest has the ground it stands on; hills
@@ -98,18 +101,48 @@ export function groundCodes(
       codes[i] = best;
     }
   for (const i of relief) codes[i] ||= codeOfGround('grassland');
-  return codes.join('');
+  latest = { w, h, codes: codes.join('') };
+  return latest.codes;
+}
+
+let latest: { w: number; h: number; codes: string } | null = null;
+/** A land tile's ground code on the map groundCodes was last called for, '' for water, unknown or off the map. */
+export const codeAt = (x: number, y: number): string => {
+  if (!latest || x < 0 || y < 0 || x >= latest.w || y >= latest.h) return '';
+  const c = latest.codes[y * latest.w + x];
+  return rank(c) >= 0 ? c : '';
+};
+
+/**
+ * Every tile's shade, row by row: 'f' for a forest, whose floor is in shade, 'm' for mountains, whose feet are, '-'
+ * for none. Scrub is too thin to shade the sand.
+ */
+export function shadeCodes(
+  w: number,
+  h: number,
+  typeAt: (x: number, y: number) => { id: string; forested?: boolean } | null,
+): string {
+  let shades = '';
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const name = nameOf(typeAt(x, y)?.id ?? '');
+      shades += name === 'mountains' ? 'm' : name in UNDER && name !== 'scrubForest' ? 'f' : '-';
+    }
+  return shades;
 }
 
 /** The name of a tile's painted picture, from every tile's code (groundCodes). */
-export function paintedSrc(codes: string, w: number, h: number, x: number, y: number): string {
+export function paintedSrc(codes: string, shades: string, w: number, h: number, x: number, y: number): string {
   let near = '';
+  let shade = '';
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
       const [nx, ny] = [x + dx, y + dy];
-      near += nx >= 0 && ny >= 0 && nx < w && ny < h ? codes[ny * w + nx] : UNKNOWN;
+      const inside = nx >= 0 && ny >= 0 && nx < w && ny < h;
+      near += inside ? codes[ny * w + nx] : UNKNOWN;
+      shade += inside ? shades[ny * w + nx] : '-';
     }
-  return `${PAINTED}${x}:${y}:${near}`;
+  return `${PAINTED}${x}:${y}:${near}:${shade}`;
 }
 
 /** layout.txt of the edge sheets: which tiles of the painted 10x10 sheet hold the ground. */
@@ -145,8 +178,8 @@ const hash = (x: number, y: number, n: number) => {
 };
 
 /** What to draw for a tile, in order, from its name. */
-export function stepsOf(name: string): { x: number; y: number; steps: Step[] } {
-  const [xs, ys, near] = name.slice(PAINTED.length).split(':');
+export function stepsOf(name: string): { x: number; y: number; steps: Step[]; shade: string } {
+  const [xs, ys, near, shade = ''] = name.slice(PAINTED.length).split(':');
   const [x, y] = [Number(xs), Number(ys)];
   const own = near[4];
   // A neighbour that is not known is taken to be like the tile itself: no border is drawn toward it.
@@ -180,15 +213,17 @@ export function stepsOf(name: string): { x: number; y: number; steps: Step[] } {
         steps.push({ k: 'piece', sheet: sheetOf(layer), texture: GROUNDS[layer], cell, qx, qy });
       }
     }
-  return { x, y, steps };
+  return { x, y, steps, shade: rank(own) >= 0 ? shade : '' };
 }
 
 /** The art's files by name (`tex-plains`, `edge-coast`, `fill-coast`), as the bundler serves them. */
 const FILES = import.meta.glob<string>('../topdown/*.webp', { eager: true, query: '?url', import: 'default' });
+/** The names of all the art's files. */
+export const artNames = (): string[] => Object.keys(FILES).map((p) => p.slice(p.lastIndexOf('/') + 1, -'.webp'.length));
 const urlOf = (name: string) => FILES[`../topdown/${name}.webp`];
 
 const images = new Map<string, Promise<HTMLImageElement>>();
-const image = (name: string): Promise<HTMLImageElement> => {
+export const image = (name: string): Promise<HTMLImageElement> => {
   let p = images.get(name);
   if (!p) {
     p = new Promise((resolve, reject) => {
@@ -207,9 +242,31 @@ const TEXTURE_TILES = 6;
 const Q = T / 2;
 let scratch: HTMLCanvasElement | null = null;
 
+/** How dark the shade is at its darkest. */
+const SHADE = 0.28;
+let hatPicture: HTMLCanvasElement | null = null;
+/** A tile's shade: two tiles square, darkest in the middle, falling off evenly to nothing at the sides. */
+function hat(): HTMLCanvasElement {
+  if (hatPicture) return hatPicture;
+  hatPicture = Object.assign(document.createElement('canvas'), { width: 2 * T, height: 2 * T });
+  const g = hatPicture.getContext('2d')!;
+  const data = g.createImageData(2 * T, 2 * T);
+  for (let py = 0; py < 2 * T; py++)
+    for (let px = 0; px < 2 * T; px++) {
+      const [u, v] = [1 - Math.abs(px + 0.5 - T) / T, 1 - Math.abs(py + 0.5 - T) / T];
+      const i = (py * 2 * T + px) * 4;
+      data.data[i] = 20;
+      data.data[i + 1] = 30;
+      data.data[i + 2] = 20;
+      data.data[i + 3] = 255 * SHADE * u * v;
+    }
+  g.putImageData(data, 0, 0);
+  return hatPicture;
+}
+
 /** The picture a painted tile's name stands for, T by T. */
 export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
-  const { x, y, steps } = stepsOf(name);
+  const { x, y, steps, shade } = stepsOf(name);
   const need = new Set<string>();
   for (const s of steps) {
     need.add(`tex-${s.texture}`);
@@ -243,5 +300,13 @@ export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
     s2.drawImage(texture, tx + dx, ty + dy, Q, Q, 0, 0, Q, Q);
     g.drawImage(scratch, dx, dy);
   }
+  // The shade of the nine tiles: each darkens the ground round its middle, fading to nothing a tile away, so that
+  // side by side they add up to an even shade.
+  for (let i = 0; i < shade.length; i++) {
+    if (shade[i] === '-') continue;
+    g.globalAlpha = shade[i] === 'm' ? 0.8 : 1;
+    g.drawImage(hat(), ((i % 3) - 1) * T - T / 2, (Math.floor(i / 3) - 1) * T - T / 2);
+  }
+  g.globalAlpha = 1;
   return canvas;
 }

@@ -86,4 +86,19 @@ for name in ['coast'] + GROUNDS[1:]:
     fill = seep * (1 - a) + a * inner
     save(rgb, a * (1 - inner) / np.maximum(1 - fill, 1e-3), f'edge-{name}.webp')
     save(np.ones_like(rgb), fill, f'fill-{name}.webp')
-print(sorted(p.name for p in OUT.iterdir()), sum(p.stat().st_size for p in OUT.iterdir()) // 1024, 'KB')
+# The sprites, at twice the size they are drawn at on a 64-pixel tile, so they stay sharp zoomed in.
+# A tree 180 pixels tall stands .44 of a tile; hills, mountains and mesas as render_edges.py's SIZE has them.
+for folder, stems, scale in (('trees', ['oak', 'autumn', 'fir', 'boreal', 'jungle', 'palm', 'scrub', 'swamp'], .44 * T / 180),
+                             ('relief', ['hill'], .8 * T / 200), ('relief', ['mountain'], 1.25 * T / 300), ('relief', ['mesa'], T / 230)):
+    for stem in stems:
+        for f in sorted((HERE / 'art' / folder).glob(f'{stem}-*.png')):
+            im = Image.open(f).convert('RGBA')
+            im = im.resize((max(2, round(im.width * scale * 2)), max(2, round(im.height * scale * 2))), Image.LANCZOS)
+            im.save(OUT / f'{f.stem}.webp', quality=90, method=6)
+# The average colour of each ground and of the hills, for a hill to take the colour of the ground it stands on.
+import json
+means = {n: [round(float(v), 4) for v in (np.asarray(Image.open(OUT / f'tex-{n}.webp').convert('RGB'), np.float32) / 255).mean((0, 1))] for n in GROUNDS}
+hills = [np.asarray(Image.open(f).convert('RGBA'), np.float32) / 255 for f in sorted((HERE / 'art' / 'relief').glob('hill-*.png'))]
+means['hill'] = [round(float(sum((h[..., c] * h[..., 3]).sum() for h in hills) / sum(h[..., 3].sum() for h in hills)), 4) for c in range(3)]
+json.dump(means, open(OUT / 'means.json', 'w'))
+print(len(list(OUT.iterdir())), 'files', sum(p.stat().st_size for p in OUT.iterdir()) // 1024, 'KB')

@@ -88,7 +88,8 @@ import {
 import { slideMark } from './timing';
 import { H, W, boxTop, currentView, nameTop, projection, tracePath } from './projection';
 import { FLAT, drawFlat, flatSrc } from './topdown-art';
-import { PAINTED, drawPainted } from './topdown-terrain';
+import { SPRITE_PASS, spritesReady } from './topdown-sprites';
+import { PAINTED, drawPainted, paintedGround } from './topdown-terrain';
 import { activeUnitFacts, cursor, toMap, type ViewState } from './view';
 
 export type { MapView } from './tileset';
@@ -1763,7 +1764,8 @@ function placeArt(pen: Pen, map: MapView, ops: Op[]) {
   if (active.length === 0) return;
   let top = -1;
   for (const op of ops) top = Math.max(top, passOf.get(op) ?? 0);
-  const pass = top + 1;
+  // The painted Top-down view's sprites stand on the ground, under the roads, settlements and all else on a tile.
+  const pass = currentView() === 'topdown' && paintedGround() ? SPRITE_PASS : top + 1;
   const typeAt = (x: number, y: number) => {
     const c = map.tiles.charCodeAt(y * map.w + x) - 65;
     return c >= 0 ? map.types[c] : null;
@@ -2324,6 +2326,7 @@ export function mapDrawer(
       painted = null;
       await riversNow(map, ground);
       await paint(pen!, 5, riverBase ?? ground.base, pics, map.h);
+      await spritesReady();
       await paint(pen!, 0, ground.below, pics, map.h, (p) => placeArt(p, map, ground.below));
       await paint(pen!, 7, ground.above, pics, map.h);
       painted = ground;
