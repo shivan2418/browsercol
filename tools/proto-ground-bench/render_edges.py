@@ -289,6 +289,131 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'sheet':
 
 # --- forests, hills and mountains: single sprites from the earlier libraries, scattered and drawn back to front -------
 # Every tree and hill is whole, so nothing is cut at a tile border, and a wood's edge is simply where the trees thin out.
+# --- rivers: one smooth channel per river, drawn on the ground before the trees ---------------------------------------
+# The map says which tiles hold a river and which neighbours each joins (usa-rivers.json: bit 0 N, 1 E, 2 S, 3 W,
+# 16 = a major river). The channel runs through a point near each tile's centre, corners cut, and widens downstream.
+tree_clear = peak_clear = 1.
+if spec.startswith('usa:') and opt.get('rivers', '1') == '1':
+    RIV = json.load(open(HERE / 'usa-rivers.json'))
+    DIRS = ((0, -1), (1, 0), (0, 1), (-1, 0))
+    rr = np.random.default_rng(23)
+    pos, adj, major, mouth = {}, {}, {}, {}
+    for fy in range(FH):
+        for fx in range(FW):
+            if RIV[fy][fx]:
+                pos[(fx, fy)] = (fx + .5 + rr.uniform(-.27, .27), fy + .5 + rr.uniform(-.27, .27))
+                adj[(fx, fy)], major[(fx, fy)] = [], bool(RIV[fy][fx] & 16)
+    for (fx, fy) in list(adj):
+        for b, (dx, dy) in enumerate(DIRS):
+            n = (fx + dx, fy + dy)
+            if not RIV[fy][fx] >> b & 1 or not (0 <= n[0] < FW and 0 <= n[1] < FH):
+                continue
+            if n in adj:
+                if n not in adj[(fx, fy)]:
+                    adj[(fx, fy)].append(n)
+                    adj[n].append((fx, fy))
+            elif full[n[1]][n[0]] in WATER and (fx, fy) not in mouth:   # the river runs out into this water tile
+                mouth[(fx, fy)] = (fx + .5 + .66 * dx, fy + .5 + .66 * dy)
+                pos[(fx, fy)] = (fx + .5 + .1 * dx, fy + .5 + .1 * dy)
+    # Which way is downstream: walk up from the mouths (or, for a river with none, from one of its ends).
+    parent, order = {}, []
+    roots = list(mouth)
+    seen = set()
+    def walk(start):
+        queue = [start]
+        seen.add(start)
+        parent[start] = None
+        while queue:
+            a = queue.pop(0)
+            order.append(a)
+            for n in adj[a]:
+                if n not in seen:
+                    seen.add(n)
+                    parent[n] = a
+                    queue.append(n)
+    for a in roots:
+        if a not in seen:
+            walk(a)
+    for a in sorted(adj, key=lambda a: (len(adj[a]) != 1, not major[a])):
+        if a not in seen:
+            walk(a)
+    acc = {a: 1 for a in adj}
+    for a in reversed(order):
+        if parent[a] is not None:
+            acc[parent[a]] += acc[a]
+    def half(a):                                                   # half the channel's width at this tile, in tiles
+        h = .03 + .011 * acc[a] ** .5
+        return min(.1, max(h, .07) if major[a] else h)
+    dist = np.full((H, W), 1e3, np.float32)                        # pixels from the water's edge; below 0 is water
+    REACH = T * .3
+
+    # A slow sideways drift bends the whole channel, so a run of tiles in a row is never a ruled line.
+    bend_x = T * (.2 * noise(1.5, 94) + .1 * noise(.6, 95))
+    bend_y = T * (.2 * noise(1.5, 96) + .1 * noise(.6, 97))
+
+    def stamp(px, py, hw):
+        iy, ix = int(min(max(py, 0), H - 1)), int(min(max(px, 0), W - 1))
+        px, py = px + bend_x[iy, ix], py + bend_y[iy, ix]
+        r = hw + REACH
+        xa, xb, ya, yb = int(max(0, px - r)), int(min(W, px + r + 1)), int(max(0, py - r)), int(min(H, py + r + 1))
+        if xa >= xb or ya >= yb:
+            return
+        yy, xx = np.mgrid[ya:yb, xa:xb]
+        np.minimum(dist[ya:yb, xa:xb], np.hypot(xx - px, yy - py) - hw, out=dist[ya:yb, xa:xb])
+
+    def px_of(p):
+        return (p[0] - x0 + PAD) * T, (p[1] - y0 + PAD) * T
+
+    def curve(p0, c, p1, w0, wc, w1):                              # from p0 to p1, bending toward c
+        (ax, ay), (cx, cy), (bx, by) = px_of(p0), px_of(c), px_of(p1)
+        if max(ax, cx, bx) < -T or min(ax, cx, bx) > W + T or max(ay, cy, by) < -T or min(ay, cy, by) > H + T:
+            return
+        n = int((np.hypot(cx - ax, cy - ay) + np.hypot(bx - cx, by - cy)) / 1.5) + 2
+        for t in np.linspace(0, 1, n):
+            u = 1 - t
+            stamp(u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by,
+                  (u * u * w0 + 2 * u * t * wc + t * t * w1) * T)
+
+    mid = lambda p, q: ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+    for a in adj:
+        down = parent[a]
+        ups = [n for n in adj[a] if parent.get(n) == a]
+        ha = half(a)
+        if a in mouth:                                             # the mouth: the channel flares into the sea or lake
+            end, hend = mouth[a], ha * 1.9
+        elif down is not None:
+            end, hend = mid(pos[a], pos[down]), (ha + half(down)) / 2
+        else:
+            end, hend = pos[a], ha * .6
+        if not ups:                                                # a source: the channel starts as a trickle
+            curve(pos[a], mid(pos[a], end), end, ha * .35, ha * .8, hend)
+        for n in ups:
+            hn = (ha + half(n)) / 2
+            curve(mid(pos[a], pos[n]), pos[a], end, hn, max(hn, ha * .9), hend)
+    dist += T * .012 * noise(.3, 91) + T * .008 * noise(.12, 92)   # an uneven bank
+    water_a = smooth(.8, -.8, dist)[..., None]
+    lake_t = tex('lake', 8)
+    rim, mid_c = lake_t * np.array([.62, .98, 1.08], np.float32), lake_t * np.array([.4, .76, 1.02], np.float32)
+    depth = smooth(-.5, -T * .09, dist)[..., None]
+    river = rim * (1 - depth) + mid_c * depth
+    # The water lies a little below the ground: the bank on the lit side throws a thin shadow onto it.
+    cast = smooth(-.5, 1., np.roll(dist, (max(1, round(T * .035)), max(1, round(T * .025))), (0, 1)))[..., None]
+    river = river * (1 - .22 * cast)
+    damp = smooth(T * .07, 0, dist)[..., None]                     # damp earth at the water's edge
+    lush = smooth(T * .28, T * .02, dist + T * .08 * noise(1.1, 93))[..., None]   # greener ground along the river
+    grey = img.mean(-1, keepdims=True)
+    img = img * (1 - .4 * lush) + np.clip(grey * np.array([.72, 1.12, .5], np.float32), 0, 1) * (.4 * lush)
+    img = img * (1 - .12 * damp)
+    img = img * (1 - water_a) + river * water_a
+    covered = np.maximum(covered, water_a[..., 0])
+    # Trees stay off the water, and off the strip just south of it that their crowns would hide.
+    south = dist.copy()
+    for k in range(2, int(T * .4), 2):
+        np.minimum(south, np.roll(dist, k, 0) + k * .12, out=south)
+    tree_clear = smooth(T * .03, T * .12, south)
+    peak_clear = smooth(0, T * .16, dist)
+
+
 SPECIES = {'coniferForest': ['fir'], 'borealForest': ['boreal'], 'broadleafForest': ['oak'] * 24 + ['autumn'],
            'mixedForest': ['oak', 'fir'], 'tropicalForest': ['palm', 'jungle'], 'rainForest': ['jungle'],
            'scrubForest': ['scrub'], 'wetlandForest': ['swamp']}
@@ -305,8 +430,10 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'trees':
         if not mask.any():
             continue
         soft = blurred(rounded(mask, seed=71, n=3, fine=.04), T * .09) * thick
+        forest_soft = soft
+        soft = soft * tree_clear
         if name != 'scrubForest':                                  # scrub is too thin to shade the sand
-            shade = np.maximum(shade, blurred(soft, T * .12))
+            shade = np.maximum(shade, blurred(forest_soft, T * .12))
         files = [f for sp in species for f in sorted(TREES.glob(f'{sp}-*.png'))]
         step = SPACING.get(name, .17) * float(opt.get('spacing', 1))
         for gy in np.arange(0, MH, step):
@@ -321,7 +448,7 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'trees':
         mask = np.array([[n == name for n in row] for row in ORIG])
         if not mask.any():
             continue
-        soft = blurred(rounded(mask, seed=75, n=3, fine=.04), T * .09)
+        soft = blurred(rounded(mask, seed=75, n=3, fine=.04), T * .09) * peak_clear
         if name == 'mountains':
             shade = np.maximum(shade, .8 * blurred(soft, T * .15))
         files = sorted(RELIEF.glob(f'{stem}-*.png'))
