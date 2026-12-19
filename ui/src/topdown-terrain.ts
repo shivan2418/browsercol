@@ -172,6 +172,9 @@ export function stepsOf(name: string): { x: number; y: number; steps: Step[] } {
       for (let layer = from + 1; layer < GROUNDS.length; layer++) {
         const k = caseOf(layer);
         if (k === 0) break;
+        // A ground is drawn at a corner only if one of the corner's tiles has it. Without this every ground between
+        // the lowest and the highest here would be drawn too, and show as a fringe of the wrong colours round the top one.
+        if (layer > 0 && !round.some((c) => rank(c) === layer)) continue;
         const cells = CELLS[k];
         const cell = cells[hash(x + qx, y + qy, layer) % cells.length];
         steps.push({ k: 'piece', sheet: sheetOf(layer), texture: GROUNDS[layer], cell, qx, qy });
