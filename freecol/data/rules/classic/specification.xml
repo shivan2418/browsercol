@@ -4838,9 +4838,19 @@
       <optionGroup id="mapGeneratorOptions.landGenerator" >
         <!-- Options for setting the size of the map -->
         <integerOption id="model.option.mapWidth"
-                       value="40" minimumValue="30" maximumValue="200"/>
+                       value="58" minimumValue="30" maximumValue="250"/>
         <integerOption id="model.option.mapHeight"
-                       value="100" minimumValue="20" maximumValue="200"/>
+                       value="72" minimumValue="20" maximumValue="250"/>
+        <!-- The shape of the map, for the Map view the game is played in:
+             a rectangle on the grid (Top-down), or the 45 degree diamond
+             that is a rectangle on screen in Isometric (#559).  For
+             Isometric, the width and height are the staggered map's:
+             tiles across and half-height rows.  -->
+        <selectOption id="model.option.mapShape"
+                      defaultValue="0" localizedLabels="true">
+          <selectValue label="model.option.mapShape.topDown" value="0"/>
+          <selectValue label="model.option.mapShape.isometric" value="1"/>
+        </selectOption>
         <!-- Option for setting the land mass of the map -->
         <integerOption id="model.option.landMass"
                        value="25" minimumValue="15" maximumValue="50"/>
@@ -4861,7 +4871,7 @@
                        defaultValue="5" minimumValue="1" maximumValue="10"/>
         <!-- Maximum distance to the edge of the map -->
         <integerOption id="model.option.maximumDistanceToEdge"
-                       defaultValue="10" minimumValue="5" maximumValue="20"/>
+                       defaultValue="20" minimumValue="10" maximumValue="40"/>
         <!-- Preferred distance from land to high seas -->
         <integerOption id="model.option.distanceToHighSea"
                        defaultValue="4" minimumValue="3" maximumValue="10"/>

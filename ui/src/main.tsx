@@ -84,7 +84,9 @@ import {
   visibleMessages,
   fontScale,
   terrainAnimation,
+  tilesetLayers,
   tilesetManifest,
+  tilesetOf,
   uiZoom,
   volumes,
   autosaveOptions,
@@ -117,7 +119,7 @@ import type { AudioManifest } from './resources';
 import { soundPlayer } from './sound';
 import { StartScreen, type StartSetup } from './start-screen';
 import { TitleScreen } from './title-screen';
-import { presetJson, startOptions } from './start';
+import { presetJson, shapedFor, startOptions } from './start';
 import { nationName } from './fsg';
 import {
   chooseOpenFile,
@@ -175,8 +177,19 @@ import { audioLink, offlineAudio } from './offline-audio';
 import { UpdatePrompt } from './update-prompt';
 import { watchCompact } from './compact';
 import { controlArt } from './control-art';
-import { W } from './projection';
-import { cursor, initialView, panel, reduce, tileOnScreen, type Tile, type ViewEvent, type ViewState } from './view';
+import { currentView, mapShape, projection, setMapShape, setView, viewOfShape, type MapViewKind } from './projection';
+import { debugMarkers, registerTileArt, unregisterTileArt } from './tile-art';
+import {
+  cursor,
+  initialView,
+  panel,
+  reduce,
+  switchView,
+  tileOnScreen,
+  type Tile,
+  type ViewEvent,
+  type ViewState,
+} from './view';
 import type { GuiEvents, GuiHandlers, PopupEvent, ReportView } from './webgui';
 
 declare global {
@@ -192,6 +205,16 @@ declare global {
     fcView?: () => Omit<ViewState, 'map'> & {
       cursor: ReturnType<typeof cursor>;
       cursorOnScreen: [number, number] | null;
+    };
+    /**
+     * For scripts/tileset.ts: the Map view and its Tileset, the manifest it loads (none: the default art.json), and
+     * whether the art now loaded has each of some resource keys (units and colonies in Top-down come from FreeCol's).
+     */
+    fcTileset?: (keys?: string[]) => {
+      view: MapViewKind;
+      tileset: string;
+      manifest: string | null;
+      has: boolean[];
     };
     /** For scripts: the WebGUI dialogs that had no Browser UI, by method, each time one was asked. */
     fcUnasked?: string[];
@@ -309,6 +332,10 @@ const preset = params.get('preset');
 let skipStart = params.has('skipstart') || params.has('preset') || loadId !== undefined;
 /** The preferences as the page loads: some are read only then. */
 const prefsAtLoad = loadPrefs();
+// A Map view named in the URL (scripts use ?view=topdown), over the one the page opens in. A game is made for it: its
+// map is shaped for the view it is started in (#559).
+const urlView = params.get('view');
+if (urlView === 'topdown' || urlView === 'isometric') setView(urlView);
 /**
  * Debug mode: `?debug`, or switched on and off with Ctrl+Shift+D or the View menu (FreeCol's Debug action), each only
  * while the player allows debug mode in Preferences (#464).
@@ -329,7 +356,7 @@ const map = mapDrawer(
   mapHost,
   mapSize(),
   'art/',
-  tileset ? `${tileset}.json` : tilesetManifest(prefsAtLoad.tileset),
+  tileset ? `${tileset}.json` : tilesetManifest(tilesetOf(prefsAtLoad, currentView())),
   // FreeCol's Enable OpenGL option off draws with Canvas 2D, as ?renderer=canvas2d does.
   params.get('renderer') === 'canvas2d' || !pageOption(prefsAtLoad, 'model.option.useOpenGL'),
   pageOption(prefsAtLoad, 'model.option.graphicsQuality'),
@@ -722,6 +749,36 @@ let freecolDefaults = new Map<string, unknown>();
 function pushFreecolOptions(values: Prefs['freecol']) {
   for (const [id, v] of Object.entries(values)) colonyClient?.setClientOption(id, String(v));
 }
+/** The ids of the layers of art placed by rule (tile-art.ts) the Tileset in use registered. */
+let tilesetLayerIds: string[] = [];
+/**
+ * Make the map use the Tileset the preferences name for the Map view now shown (#535): load its art, if that is another
+ * manifest than the map has, and register the layers it places by rule. A ?tileset= in the page's address stays.
+ */
+function applyTileset() {
+  const t = tilesetOf(prefs, currentView());
+  for (const id of tilesetLayerIds) unregisterTileArt(id);
+  const layers = tilesetLayers(t);
+  tilesetLayerIds = layers.map((l) => l.id);
+  for (const l of layers) registerTileArt(l);
+  map.tileArtChanged();
+  if (tileset) return;
+  // The panels show the art too, so they are made again once it is in.
+  void map.useManifest(tilesetManifest(t) ?? 'art.json').then(() => {
+    showPanel();
+    renderMinimap();
+    renderSide();
+  });
+}
+/** Whether the debug test layer, a marker at each tile's middle, is on (the debug side panel's). */
+let markers = false;
+function setMarkers(on: boolean) {
+  markers = on;
+  if (on) registerTileArt(debugMarkers);
+  else unregisterTileArt(debugMarkers.id);
+  map.tileArtChanged();
+  renderSide();
+}
 /** Change the preferences: keep them, and make the page and the client Engine follow. */
 function setPrefs(p: Prefs) {
   const was = prefs;
@@ -740,6 +797,8 @@ function setPrefs(p: Prefs) {
     if (!(id in p.freecol) && freecolDefaults.has(id)) changed[id] = freecolDefaults.get(id) as FreeColValue;
   }
   pushFreecolOptions(changed);
+  // Another Tileset for the Map view now shown: its art is loaded at once.
+  if (tilesetOf(p, currentView()) !== tilesetOf(was, currentView())) applyTileset();
   // The Engine's map says whether the fog of war shows.
   if (MODE_OPTIONS.fog in changed) colonyClient?.refreshMap();
   // The View menu's modes follow their options.
@@ -1188,6 +1247,7 @@ function renderSide() {
       <TooltipLayer />
       <Side
         {...side}
+        mapView={{ kind: currentView(), set: setMapView, markers, setMarkers }}
         debug={
           debug
             ? { at: cursor(view)?.at ?? null, note: debugNote, request: debugRequest, skipTurns: debugSkip, resetSave }
@@ -1364,6 +1424,21 @@ function dispatch(e: ViewEvent) {
   showPanel();
   renderMinimap();
 }
+/**
+ * Switch the Map view (#530, the debug side panel's): the camera stays on the tile it is on, the map is drawn again in
+ * the new projection, and what the panels and the minimap show of it is made again.
+ */
+function setMapView(kind: MapViewKind) {
+  if (kind === currentView()) return;
+  view = switchView(view, kind);
+  map.viewSwitched();
+  // The Tileset of the view: the last one used in it, or its default.
+  applyTileset();
+  map.show(view);
+  showPanel();
+  renderMinimap();
+  renderSide();
+}
 let minimapQueued = false;
 function minimapAfterFrame() {
   if (minimapQueued) return;
@@ -1427,7 +1502,7 @@ new ResizeObserver(resize).observe(mapHost);
 
 window.fcReveal = (x, y) => {
   const [px, py] = tileOnScreen(view, [x, y]);
-  const margin = W * view.zoom;
+  const margin = projection.tile.w * view.zoom;
   const [vw, vh] = view.viewport;
   // A tile under the minimap, at the map's bottom-left, or the info panel, at its bottom-right, is out of reach too.
   const host = mapHost.getBoundingClientRect();
@@ -1458,6 +1533,16 @@ window.fcView = () => {
   const { map: _, ...rest } = view;
   const c = cursor(view);
   return { ...rest, cursor: c, cursorOnScreen: c && tileOnScreen(view, c.at) };
+};
+
+window.fcTileset = (keys = []) => {
+  const t = tilesetOf(prefs, currentView());
+  return {
+    view: currentView(),
+    tileset: t,
+    manifest: tilesetManifest(t) ?? null,
+    has: keys.map((key) => map.resources()?.has(key) ?? false),
+  };
 };
 
 /** The debug side panel's copy of the info panel, as text: the active unit, and the tile under the pointer. */
@@ -1611,7 +1696,20 @@ document.addEventListener('visibilitychange', showTabTitle);
 
 /** Whether the first map has been sent to be drawn: the loading screen waits for it. */
 let mapShown = false;
+/**
+ * A game's map has a shape made for one Map view (#559): the game opens in that view, whatever the page was in, and
+ * the map is laid out for its shape. The debug side panel's switch can change the view after; a map in the other view
+ * only has to draw. A debug preset (?preset=) places things by coordinates and keeps the view it is started in.
+ */
+function followShape(m: Pick<MapView, 'shape' | 'rows'>) {
+  const changed = setMapShape({ kind: m.shape, rows: m.rows });
+  const want = viewOfShape(mapShape());
+  if (!mapShown && !preset && want !== currentView()) setMapView(want);
+  else if (changed) map.viewSwitched();
+}
+
 function drawMap(m: MapView) {
+  followShape(m);
   nation = m.nation;
   side.turn = `${m.turn}${m.ourTurn ? '' : ' (AI playing)'}`;
   statusLine = m.statusLine;
@@ -1705,7 +1803,7 @@ function playWith(client: ClientExports) {
   const run = (c: Command) => {
     // The same two actions are disabled in Swing, so the E key and the buttons do nothing either.
     if ((c.k === 'declareIndependence' && !canDeclare()) || (c.k === 'showEurope' && !hasEurope())) return;
-    if (c.k === 'move') client.move(c.direction);
+    if (c.k === 'move') client.move(projection.inGrid(c.direction));
     // ClearOrdersAction: the same as Clear orders in the unit's menu.
     else if (c.k === 'clearOrders') {
       if (view.active) client.menuEntry(`clear:${view.active.unit}`);
@@ -2144,7 +2242,9 @@ async function run() {
     language,
     rules,
     load: loadId,
-    preset: presetJson,
+    // A new game's map is shaped for the view it is started in (#559); a loaded game's is the one it was saved with, and
+    // a debug preset's is its own (Top-down, as the scenarios place their things by coordinates).
+    preset: loadId === undefined && !preset ? shapedFor(presetJson, currentView()) : presetJson,
     importMap,
     autoplay,
     scope: globalThis as unknown as Scope,
@@ -2169,8 +2269,12 @@ async function run() {
         case 'map':
           return drawMap(JSON.parse(detail) as MapView);
         case 'terrain':
-          // The whole map's terrain, from the server Engine as a game starts or loads: the shader water's field.
-          return map.setTerrain(JSON.parse(detail) as Terrain);
+        // The whole map's terrain, from the server Engine as a game starts or loads: the shader water's field.
+        {
+          const terrain = JSON.parse(detail) as Terrain;
+          setMapShape({ kind: terrain.shape, rows: terrain.rows });
+          return map.setTerrain(terrain);
+        }
         case 'log':
           // The Worker's log, asked for by the error dialog or the banner.
           return showWorkerLog(detail);

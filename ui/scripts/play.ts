@@ -18,10 +18,13 @@
 // what the side panel leaves of the window, and the wheel, a drag and the
 // pointer at an edge must zoom and scroll it at its new size. Exits non-zero
 // unless every browser gets there. Run in the web image:
-//   DEV_VARIANT=web ./dev.sh node ui/scripts/play.ts [--browsers chromium,firefox] [--query renderer=canvas2d|preset=dutch-small|preset=] (default preset: play) [--scale 2]
+//   DEV_VARIANT=web ./dev.sh node ui/scripts/play.ts [--browsers chromium,firefox] [--query renderer=canvas2d|preset=dutch-small|preset=] (default preset: play) [--scale 2] [--view topdown]
+// With --view topdown the game is played in the Top-down Map view (#530), which the script switches to in the debug
+// side panel as the game starts; its screenshots are .cache/play-topdown-*.png.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
+import { neighbourOnScreen, setView } from '../src/projection.ts';
 import type { MapView, Unit } from '../src/tileset.ts';
 import { browserNames, collectPageErrors, diagnose, launchBrowser, opt, waitForResult } from './common.ts';
 import { logAudio } from './sound-log.ts';
@@ -40,6 +43,12 @@ const query = /(^|&)preset=/.test(given)
   : `preset=play${given ? `&${given}` : ''}`;
 /** The device pixel ratio the browser reports: 2 to play as on a HiDPI screen. */
 const scale = Number(opt('scale', '1'));
+/** The Map view to play in (#530): isometric, the default, or topdown, which the side panel's switch turns on at the start. */
+const mapView = opt('view', 'isometric');
+/** What the screenshots' names carry, so that a run in each view keeps its shots apart. */
+const viewTag = mapView === 'topdown' ? '-topdown' : '';
+// The script's own copy of the projection is the page's: it works out the tiles next to a tile with it.
+if (mapView === 'topdown') setView('topdown');
 const MAX_TURNS = 15;
 
 /** A tile's [x, y]. */
@@ -69,43 +78,10 @@ interface Result {
   note?: string;
 }
 
-// FreeCol's Direction deltas on its staggered rows: [odd row, even row].
-const DIRECTIONS = {
-  N: [
-    [0, -2],
-    [0, -2],
-  ],
-  NE: [
-    [1, -1],
-    [0, -1],
-  ],
-  E: [
-    [1, 0],
-    [1, 0],
-  ],
-  SE: [
-    [1, 1],
-    [0, 1],
-  ],
-  S: [
-    [0, 2],
-    [0, 2],
-  ],
-  SW: [
-    [0, 1],
-    [-1, 1],
-  ],
-  W: [
-    [-1, 0],
-    [-1, 0],
-  ],
-  NW: [
-    [0, -1],
-    [-1, -1],
-  ],
-};
+/** The directions as the player's keys name them: where the unit goes on the screen. */
+const DIRECTIONS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 // The page's keys for each direction (ui/src/input.ts).
-type Dir = keyof typeof DIRECTIONS;
+type Dir = (typeof DIRECTIONS)[number];
 const KEYS = {
   N: 'ArrowUp',
   NE: 'Numpad9',
@@ -132,10 +108,7 @@ const MAX_DETOUR = 2;
 // FreeCol's grey for a fortified unit (MapJson draws it in that colour).
 const FORTIFIED = 0x808080;
 
-const neighbour = ([x, y]: Tile, d: Dir): Tile => {
-  const [dx, dy] = DIRECTIONS[d][y % 2 ? 0 : 1];
-  return [x + dx, y + dy];
-};
+const neighbour = ([x, y]: Tile, d: Dir): Tile => neighbourOnScreen(x, y, d);
 const same = (a: Tile | null | undefined, b: Tile | null | undefined) => a && b && a[0] === b[0] && a[1] === b[1];
 const label = (tile: Tile | null | undefined) => (tile ? tile.join(',') : 'none');
 const at = (list: { x: number; y: number }[], tile: Tile) => list.some(({ x, y }) => same([x, y], tile));
@@ -179,7 +152,7 @@ const isWorkable = (m: MapView, t: Tile) => {
  * Whether a colony founded on the tile would have a tile for its colonists
  * to work: FreeCol puts the founder in the town hall when it has none.
  */
-const hasWork = (m: MapView, t: Tile) => (Object.keys(DIRECTIONS) as Dir[]).some((d) => isWorkable(m, neighbour(t, d)));
+const hasWork = (m: MapView, t: Tile) => [...DIRECTIONS].some((d) => isWorkable(m, neighbour(t, d)));
 
 /**
  * Land to found on: explored, not water or barren, nobody's (so founding
@@ -211,7 +184,7 @@ function ownedLand(m: MapView, t: Tile) {
  * of the shortest route to the land.
  */
 function freeLands(m: MapView, ship: Tile, visited = new Set<string>()) {
-  const dirs = Object.keys(DIRECTIONS) as Dir[];
+  const dirs = [...DIRECTIONS];
   const lands = new Map<string, Land>();
   const first = new Map<string, Dir | null>([[label(ship), null]]);
   const dist = new Map([[label(ship), 0]]);
@@ -363,7 +336,7 @@ async function play(page: Page, url: string) {
     shooting++;
     try {
       if (kind === 'europe') europeSeen.push(await europePanel());
-      await page.screenshot({ path: path.join(dist, `../.cache/play-${browserName}-${kind}-${n}.png`) });
+      await page.screenshot({ path: path.join(dist, `../.cache/play${viewTag}-${browserName}-${kind}-${n}.png`) });
       shotTimes.push(`${kind} ${n}: ${((Date.now() - t) / 1000).toFixed(1)} s`);
     } catch (ex) {
       shotTimes.push(`${kind} ${n}: failed ${String(ex).split('\n')[0]}`);
@@ -511,10 +484,17 @@ async function play(page: Page, url: string) {
       if (same(m.active, tile) || attempt === 3) return m;
     }
   };
-  /** The first end turn watches the banner: it must name a player who is moving (#382), and it is shot while it does. */
-  let bannerWatched = false;
+  /**
+   * The end turns watch the banner until it has named a player who is moving (#382), and it is shot while it
+   * does. A round can be over before the page shows any banner (a landing on the first turn, with the others
+   * having little to move, ends it in a blink), so a round that shows none is no failure by itself: the next
+   * end turn watches again, and the third round with no name is the failure.
+   */
+  let bannerNamed = false;
+  let bannerMisses = 0;
   const watchBanner = async (roundOver: () => boolean) => {
     const shot = new Set<string>();
+    let seen = '';
     while (true) {
       const text =
         (await page
@@ -522,6 +502,7 @@ async function play(page: Page, url: string) {
           .first()
           .textContent({ timeout: 300 })
           .catch(() => null)) ?? '';
+      if (text) seen = text;
       if (/^The .* are moving\.\.\./.test(text)) {
         const kind = text.startsWith('The natives') ? 'natives' : 'nation';
         if (!shot.has(kind)) {
@@ -534,7 +515,13 @@ async function play(page: Page, url: string) {
       }
       if (roundOver()) {
         if (shot.size > 0) return;
-        throw new Error('the AI round passed without the banner naming a player');
+        if (++bannerMisses >= 3) {
+          throw new Error(`three AI rounds passed without the banner naming a player (last banner seen: "${seen}")`);
+        }
+        console.log(
+          `  an AI round passed without the banner naming a player (banner seen: "${seen}"); watching the next`,
+        );
+        return;
       }
       await page.waitForTimeout(50);
     }
@@ -542,16 +529,19 @@ async function play(page: Page, url: string) {
   const endTurn = async (expectUnit = false) => {
     const turn = (await view()).turn;
     let over = false;
-    const watching = bannerWatched ? null : watchBanner(() => over);
+    const missesBefore = bannerMisses;
+    const watching = bannerNamed ? null : watchBanner(() => over);
     watching?.catch(() => {});
-    bannerWatched = true;
     await pressKey('Enter');
     await page.waitForFunction((t) => window.__map.turn !== t && window.__map.ourTurn, turn, {
       timeout: 120000,
       label: 'the next turn starts and play is back with the human',
     });
     over = true;
-    await watching;
+    if (watching) {
+      await watching;
+      bannerNamed = bannerNamed || bannerMisses === missesBefore;
+    }
     // The client picks the unit to play with, which the map names when it comes: the map of the new
     // turn may come first, with no unit yet, and the script must not spend its turns on that.
     if (expectUnit) {
@@ -1021,7 +1011,7 @@ async function play(page: Page, url: string) {
       ].filter((x) => x !== '');
     });
     const browser = page.context().browser()!.browserType().name();
-    await page.screenshot({ path: path.join(dist, `../.cache/play-${browser}-build-queue.png`) });
+    await page.screenshot({ path: path.join(dist, `../.cache/play${viewTag}-${browser}-build-queue.png`) });
     if (fit.length > 0) throw new Error(`the build queue window does not fit: ${fit.join('; ')}`);
     // The buildings and the units take the room their rows need: a list scrolls only if it has at least the other's
     // room. Show all lists everything, units the colony cannot build yet too, so both lists are long.
@@ -1055,12 +1045,12 @@ async function play(page: Page, url: string) {
     await showAll.check();
     await panel.locator('[data-part=units] [data-locked]').first().waitFor({ timeout: 20000, label: 'Show all' });
     cramped.push(...(await shared()));
-    await page.screenshot({ path: path.join(dist, `../.cache/play-${browser}-build-queue-all.png`) });
+    await page.screenshot({ path: path.join(dist, `../.cache/play${viewTag}-${browser}-build-queue-all.png`) });
     // And with each list scrolled part way, where a caption meets the rows passing under it.
     await panel.locator('.queue-lists').evaluate((lists) => {
       for (const e of lists.querySelectorAll<HTMLElement>(':scope > .box, :scope > .box > ul')) e.scrollTop = 30;
     });
-    await page.screenshot({ path: path.join(dist, `../.cache/play-${browser}-build-queue-scrolled.png`) });
+    await page.screenshot({ path: path.join(dist, `../.cache/play${viewTag}-${browser}-build-queue-scrolled.png`) });
     await showAll.uncheck();
     if (cramped.length > 0) throw new Error(`the build lists: ${cramped.join('; ')}`);
     // The queue's popup covers the panel until it is closed.
@@ -1086,7 +1076,7 @@ async function play(page: Page, url: string) {
     m = await select(m, sea);
     if (!same(m.active, sea)) throw new Error(`clicking ${label(sea)} selected ${label(m.active)}`);
     const shipId = m.activeUnit!.id;
-    const dirs = Object.keys(DIRECTIONS) as Dir[];
+    const dirs = [...DIRECTIONS];
     const into = dirs.find((d) => same(neighbour(sea, d), land));
     const out = dirs.find((d) => same(neighbour(land, d), sea));
     m = await act(() => pressKey(KEYS[into!]));
@@ -1475,7 +1465,9 @@ async function play(page: Page, url: string) {
     const dragged = await movedFrom(zoomed.centre!, 'a drag scrolls the map');
     if (same(dragged.centre, zoomed.centre)) throw new Error('a drag did not scroll the map within 5 s');
     // The right edge, which only the current viewport's width finds after a resize.
-    await page.mouse.move(box.x + box.width - 4, cy);
+    // The canvas's box as it is now: the page's layout can have changed since the drag began.
+    const now = (await page.locator('#map canvas').boundingBox())!;
+    await page.mouse.move(now.x + now.width - 4, cy);
     const edged = await movedFrom(dragged.centre!, 'resting the pointer at the right edge scrolls the map');
     await page.mouse.move(cx, cy);
     if (same(edged.centre, dragged.centre)) {
@@ -1524,6 +1516,10 @@ async function play(page: Page, url: string) {
 
   await page.goto(url);
   await waitForResult(page, 120000);
+  if (mapView === 'topdown') {
+    await page.selectOption('#map-view', 'topdown');
+    console.log('  map view: top-down');
+  }
   let m = await view();
   if (!m.ourTurn) throw new Error('not our turn at the start');
   await following(m, 'at the start');
@@ -2161,12 +2157,12 @@ for (const name of browsers) {
   try {
     result = await play(page, `${server.url}?skipstart${query ? `&${query}` : ''}`);
     await page.evaluate(([x, y]) => window.fcReveal!(x, y), result.land!);
-    await page.screenshot({ path: path.join(dist, `../.cache/play-${name}.png`) });
+    await page.screenshot({ path: path.join(dist, `../.cache/play${viewTag}-${name}.png`) });
   } catch (ex) {
     result = { error: await diagnose(ex) };
   }
   // The page may be too stuck to shoot: that must not replace the failure with a bare screenshot timeout.
-  await page.screenshot({ path: path.join(dist, `../.cache/play-${name}.png`) }).catch((ex) => {
+  await page.screenshot({ path: path.join(dist, `../.cache/play${viewTag}-${name}.png`) }).catch((ex) => {
     console.log(`  the final screenshot failed: ${String(ex).split('\n')[0]}`);
   });
   const log = await dialogLog(page).catch(() => ({ dialogs: [], texts: [], pictures: [], unasked: [] }));

@@ -135,7 +135,7 @@ class NameCacheTest {
     @Test
     @Timeout(240)
     void namesForAFixedSeedAreAsBefore() throws Exception {
-        assertEquals("74914366622f98ff37506b06ae6578a23d022e9dc0d8d19c5cd97633161d1e1c", hash(names(play(SEED_1).getGame())));
+        assertEquals("1059a2ab20cac0889df4d45bf57c588568e8d7d65cd20adc8bf0229b07fab61b", hash(names(play(SEED_1).getGame())));
     }
 
     @Test
@@ -144,6 +144,6 @@ class NameCacheTest {
         ServerEngine played = play(SEED_1);
         ServerEngine loaded = new ServerEngine(xml -> {});
         loaded.loadGame(played.saveGame());
-        assertEquals("e55d4fc30604844bc256c135d5e7af9864d381f51abf8ce842153a204eeeb893", hash(names(loaded.getGame())));
+        assertEquals("e71d40a07d048609eb5414b2bb562f17718e9a6428ed49ab69c390f7a851b33b", hash(names(loaded.getGame())));
     }
 }

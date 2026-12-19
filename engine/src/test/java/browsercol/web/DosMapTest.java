@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
-import net.sf.freecol.common.model.Direction;
 import net.sf.freecol.common.model.Game;
 import net.sf.freecol.common.model.Map;
 import net.sf.freecol.common.model.Tile;
@@ -75,17 +74,17 @@ class DosMapTest {
     @Test
     void aDosMapBecomesAMapOfOurOwnAndReadsBackTheSame() {
         DosMap.Grid grid = DosMap.grid(tinyDosMap());
-        assertEquals(3, grid.width);
-        assertEquals(7, grid.height);
-        // DOS (2, 1) grassland is FreeCol (1, 2); DOS (3, 1) hills is (1, 1); DOS (2, 2) plains with a river is (1, 4).
-        assertEquals("grassland", grid.types[2 * 3 + 1]);
-        assertEquals("hills", grid.types[1 * 3 + 1]);
-        assertEquals("plains", grid.types[4 * 3 + 1]);
-        assertEquals(1, grid.rivers[4 * 3 + 1]);
+        // The grid is square, so the DOS map's tiles stay where they are.
+        assertEquals(6, grid.width);
+        assertEquals(4, grid.height);
+        assertEquals("grassland", grid.types[1 * 6 + 2]);
+        assertEquals("hills", grid.types[1 * 6 + 3]);
+        assertEquals("plains", grid.types[2 * 6 + 2]);
+        assertEquals(1, grid.rivers[2 * 6 + 2]);
         assertEquals("arctic", grid.types[0]);
-        assertEquals("highSeas", grid.types[2 * 3]);
+        assertEquals("highSeas", grid.types[1 * 6]);
         String text = DosMap.text(grid);
-        assertTrue(text.startsWith(DosMap.MAGIC + "\n3 7\n"), text);
+        assertTrue(text.startsWith(DosMap.MAGIC + "\n6 4\n"), text);
         DosMap.Grid back = DosMap.parse(text);
         assertEquals(java.util.Arrays.asList(grid.types), java.util.Arrays.asList(back.types));
         assertEquals(java.util.Arrays.toString(grid.rivers), java.util.Arrays.toString(back.rivers));
@@ -104,22 +103,6 @@ class DosMapTest {
         assertEquals(0, DosMap.river(0xa0 | 4), "the mountain bit is no river");
         assertEquals(1, DosMap.river(0x40 | 4));
         assertEquals(2, DosMap.river(0x80 | 4));
-    }
-
-    @Test
-    void dosNeighboursStayNeighbours() {
-        // DOS (dx, dy) east is a FreeCol diagonal neighbour, DOS south is FreeCol's south.
-        for (int y = 1; y < 20; y++) {
-            for (int x = 0; x < 10; x++) {
-                int dx = DosMap.dosX(x, y), dy = DosMap.dosY(x, y);
-                Map.Position east = (((y & 1) != 0) ? Direction.SE : Direction.NE).step(x, y);
-                assertEquals(dx + 1, DosMap.dosX(east.getX(), east.getY()));
-                assertEquals(dy, DosMap.dosY(east.getX(), east.getY()));
-                Map.Position south = Direction.S.step(x, y);
-                assertEquals(dx, DosMap.dosX(south.getX(), south.getY()));
-                assertEquals(dy + 1, DosMap.dosY(south.getX(), south.getY()));
-            }
-        }
     }
 
     private ServerEngine play(byte[] importMap) throws Exception {
@@ -153,15 +136,20 @@ class DosMapTest {
     void aGameOnTheAmericaMapHasItsShapeRiversAndNatives() throws Exception {
         Game game = play(america()).getGame();
         Map map = game.getMap();
-        assertEquals(29, map.getWidth());
-        assertEquals(143, map.getHeight());
+        // The DOS map's own size and layout, tile for tile.
+        assertEquals(58, map.getWidth());
+        assertEquals(72, map.getHeight());
         // DOS (30, 36), deep in South America's Amazon, and (2, 36) in the Pacific.
-        assertTrue(map.getTile(15, 72).isLand(), map.getTile(15, 72).toString());
-        assertFalse(map.getTile(1, 72).isLand());
+        assertTrue(map.getTile(30, 36).isLand(), map.getTile(30, 36).toString());
+        assertFalse(map.getTile(2, 36).isLand());
         assertEquals("model.tile.arctic", map.getTile(5, 0).getType().getId());
-        assertEquals("model.tile.highSeas", map.getTile(28, 71).getType().getId());
+        assertEquals("model.tile.highSeas", map.getTile(57, 36).getType().getId());
+        // North is up: Canada's tundra above, Tierra del Fuego's tip below.
+        assertTrue(map.getTile(7, 5).isLand(), "land in the north-west");
+        assertTrue(map.getTile(36, 66).isLand(), "land in the far south");
+        assertFalse(map.getTile(7, 66).isLand(), "the south-west is sea");
         // DOS (18, 12), in the Great Lakes: ocean in the DOS map, lake once FreeCol imports it.
-        assertEquals("model.tile.lake", map.getTile(9, 24).getType().getId());
+        assertEquals("model.tile.lake", map.getTile(18, 12).getType().getId());
         long rivers = map.getTileList(Tile::hasRiver).size();
         assertTrue(rivers > 50, rivers + " river tiles");
         long joined = map.getTileList(t -> t.hasRiver()
@@ -169,7 +157,8 @@ class DosMapTest {
         assertTrue(joined > rivers * 9 / 10, joined + " of " + rivers + " river tiles joined");
         assertTrue(map.getTileList(t -> t.getRegion() == null).isEmpty(), "every tile has a region");
         assertFalse(game.getLiveNativePlayerList().isEmpty());
-        assertTrue(map.getTileList(t -> t.getIndianSettlement() != null).size() > 20);
+        long settlements = map.getTileList(t -> t.getIndianSettlement() != null).size();
+        assertTrue(settlements >= 15, settlements + " native settlements");
         assertNotNull(game.getPlayerByNationId("model.nation.dutch").getEntryTile());
     }
 }

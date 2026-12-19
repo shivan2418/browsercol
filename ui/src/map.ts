@@ -3,7 +3,8 @@
 // headless browsers). Images load by path from the art/ directory that
 // scripts/build-art.ts fills; recipes (FreeCol's masked images) are
 // composited once on a canvas and cached by id. The map is FreeCol's: 128x64
-// diamonds in staggered rows, odd rows half a tile to the right. It shows
+// diamonds, the square grid drawn turned an eighth as one big diamond (projection.ts), or in the Top-down view (#530)
+// 64x64 squares of placeholder art (topdown-art.ts), switched at runtime (viewSwitched). It shows
 // the part of the map, at the zoom, that the view state (view.ts) says, with
 // the cursor and the active unit's path drawn over it.
 import {
@@ -33,6 +34,7 @@ import {
   type WaterLook,
 } from './map-water';
 import { resources, type ArtLayer, type Resources } from './resources';
+import { placeTileArt, tileArtLayers } from './tile-art';
 import {
   FADE,
   isAnimated,
@@ -84,12 +86,13 @@ import {
   type Track,
 } from './motion';
 import { slideMark } from './timing';
-import { H, W, projection, tracePath } from './projection';
+import { H, W, boxTop, currentView, nameTop, projection, tracePath } from './projection';
+import { FLAT, drawFlat, flatSrc } from './topdown-art';
 import { activeUnitFacts, cursor, toMap, type ViewState } from './view';
 
 export type { MapView } from './tileset';
 /** The whole map's terrain, explored or not (MapJson.terrain, the server's): what the shader water's field is made of. */
-export type Terrain = Pick<MapView, 'w' | 'h' | 'types' | 'tiles' | 'rivers'>;
+export type Terrain = Pick<MapView, 'w' | 'h' | 'shape' | 'rows' | 'types' | 'tiles' | 'rivers'>;
 
 /** How many rows of the whole map's terrain a strip of its shore covers takes (wholeCovers). */
 const COVER_STRIP_ROWS = 8;
@@ -165,12 +168,21 @@ const FRAMES_EACH = 2 * 21 * 2;
 export function pictures(base: string, load: (path: string) => Promise<Picture> = loadImage(base)) {
   const cache = new Map<string, Promise<Picture>>();
   const compose = async (src: Recipe, get: (src: Src) => Promise<Picture>): Promise<Picture> => {
-    const c = canvas(W, H);
+    const [cw, ch] = src.size ?? [W, H];
+    const c = canvas(cw, ch);
     const g = c.getContext('2d')!;
     for (const step of src.steps) {
       if ('mask' in step || 'cut' in step) {
         g.globalCompositeOperation = 'mask' in step ? 'destination-in' : 'destination-out';
-        g.drawImage(await get('mask' in step ? step.mask : step.cut), 0, 0, W, H);
+        g.drawImage(await get('mask' in step ? step.mask : step.cut), 0, 0, cw, ch);
+      } else if (step.fit) {
+        // Scaled down to fit a box, never up, and centred (the Top-down view's units, settlements and resources).
+        const img = await get(step.draw);
+        const k = Math.min(1, step.fit[0] / img.width, step.fit[1] / img.height);
+        const [iw, ih] = [img.width * k, img.height * k];
+        g.globalCompositeOperation = 'source-over';
+        g.globalAlpha = step.alpha ?? 1;
+        g.drawImage(img, (cw - iw) / 2, (ch - ih) / 2, iw, ih);
       } else {
         const s = step.scale ?? 1;
         g.globalCompositeOperation = 'source-over';
@@ -190,7 +202,11 @@ export function pictures(base: string, load: (path: string) => Promise<Picture> 
   };
   /** An image file, or one of the masks made here rather than loaded (tileset.ts fadeFrom). */
   const file = (path: string): Promise<Picture> =>
-    path.startsWith(FADE) ? Promise.resolve(fadeMask(path.slice(FADE.length) as Direction)) : load(path);
+    path.startsWith(FADE)
+      ? Promise.resolve(fadeMask(path.slice(FADE.length) as Direction))
+      : path.startsWith(FLAT)
+        ? Promise.resolve(drawFlat(path))
+        : load(path);
 
   /**
    * The animated water's frames, composited, by id, the most lately drawn last: the frames and the recipes they are
@@ -406,6 +422,8 @@ export interface WaterPen {
   time(ms: number, riversMoving?: boolean): void;
   /** Draw these rivers over the water from now on, or none; false if the GPU cannot build their shader. */
   rivers?(next: RiverSurface | null): boolean;
+  /** Show the water and its rivers, or hide them while the Top-down view (#530) is on, which has no shader water. */
+  show?(on: boolean): void;
 }
 
 /** What draws the map: a PixiJS scene graph or a Canvas 2D context. */
@@ -416,7 +434,7 @@ interface Pen {
   /** Clear a layer, and draw on it from now on. */
   begin(layer: Layer): void;
   /** The tile and pass (tileset.ts passOf) the draws after this belong to, which a pen drawing in chunks needs. */
-  tile?(x: number, y: number, pass: number): void;
+  tile?(x: number, y: number, pass: number, origin: [number, number]): void;
   /** `tile`: a whole tile's picture, which the pen overlaps its neighbours by a device pixel when the map is scaled between pixels. */
   image(pic: Picture, x: number, y: number, dim: boolean, tile?: boolean): void;
   /** The pictures of a layer on the screen, which the animated water draws the next frame of (#408). */
@@ -526,7 +544,10 @@ function roundedPath(p: PathSink, { pts, closed }: Polyline) {
  * corner continues into it, so a border is one stroke rather than a row of sides with dots where
  * their round ends overlap.
  */
-export function borderPaths(ops: { x: number; y: number; sides: string[]; rgb: number }[]): Map<number, Polyline[]> {
+export function borderPaths(
+  ops: { x: number; y: number; sides: string[]; rgb: number }[],
+  rows: number,
+): Map<number, Polyline[]> {
   const byColor = new Map<number, [string, string][]>();
   const points = new Map<string, [number, number]>();
   const key = (x: number, y: number) => {
@@ -535,7 +556,7 @@ export function borderPaths(ops: { x: number; y: number; sides: string[]; rgb: n
     return k;
   };
   for (const op of ops) {
-    const [ox, oy] = projection.origin(op.x, op.y);
+    const [ox, oy] = projection.origin(op.x, op.y, rows);
     let segs = byColor.get(op.rgb);
     if (!segs) byColor.set(op.rgb, (segs = []));
     for (const d of op.sides) {
@@ -744,7 +765,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   /** Draw an object on the layer being drawn, culled when off the screen: the one it held showing `key`, else `make`'s. */
   const add = (key: string | null, make: () => Container) => {
     if (collecting) {
-      const [ox, oy] = projection.origin(...at);
+      const [ox, oy] = tileOrigin;
       collecting.push(at, pass, {
         key: key ?? `?${unkeyed++}`,
         x: ox,
@@ -753,7 +774,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
         tile: false,
         make,
         // Room for labels and chips that spill off their tile.
-        box: [ox - W, oy - 2 * H, 3 * W, 4 * H],
+        box: [ox - projection.tile.w, oy - 2 * projection.tile.h, 3 * projection.tile.w, 4 * projection.tile.h],
       });
       return;
     }
@@ -815,9 +836,9 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   const bleeding = new Set<Sprite>();
   const bleed = (s: Sprite) => {
     const b = seamBleed(world.scale.x * app.renderer.resolution);
-    s.position.set(s.x + (s.width - W) / 2 - b / 2, s.y + (s.height - H) / 2 - b / 2);
-    s.width = W + b;
-    s.height = H + b;
+    s.position.set(s.x + (s.width - projection.tile.w) / 2 - b / 2, s.y + (s.height - projection.tile.h) / 2 - b / 2);
+    s.width = projection.tile.w + b;
+    s.height = projection.tile.h + b;
   };
   // On WebGL, the static layers (the animated base, the scene under the units and over them) as tilemaps per chunk
   // (map-tilemap.ts); on PixiJS's Canvas or WebGPU renderer, as sprites like the other layers.
@@ -831,7 +852,10 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   const shape = (key: string, draw: (g: CanvasRenderingContext2D) => void) => {
     let c = shapes.get(key);
     if (!c) {
-      c = Object.assign(document.createElement('canvas'), { width: W + 2 * SHAPE_PAD, height: H + 2 * SHAPE_PAD });
+      c = Object.assign(document.createElement('canvas'), {
+        width: projection.tile.w + 2 * SHAPE_PAD,
+        height: projection.tile.h + 2 * SHAPE_PAD,
+      });
       const g = c.getContext('2d')!;
       g.translate(SHAPE_PAD, SHAPE_PAD);
       draw(g);
@@ -850,10 +874,11 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   /** The static layer being drawn in chunks, the tile its draws belong to, and a count to key what has no key. */
   let collecting: ChunkLayer | null = null;
   let at: [number, number] = [0, 0];
+  let tileOrigin: [number, number] = [0, 0];
   let pass = 0;
   let unkeyed = 0;
   const pushImage = (pic: Picture, x: number, y: number, dim: boolean, tile: boolean) => {
-    const whole = tile && pic.width === W && pic.height === H;
+    const whole = tile && pic.width === projection.tile.w && pic.height === projection.tile.h;
     collecting!.push(at, pass, {
       key: pictureKey(pic, x, y, dim),
       pic,
@@ -861,7 +886,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
       y,
       dim,
       tile: whole,
-      box: whole ? [x - 4, y - 4, W + 8, H + 8] : [x, y, pic.width, pic.height],
+      box: whole ? [x - 4, y - 4, projection.tile.w + 8, projection.tile.h + 8] : [x, y, pic.width, pic.height],
     });
   };
   // A lost WebGL context (a GPU reset, the browser reclaiming it) needs nothing of the shader water: while it is lost
@@ -924,6 +949,12 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
             redraw(null);
             return true;
           },
+          show: (on) => {
+            for (const mesh of [surface?.surface.mesh, surface?.surface.overlay, rivers?.surface.mesh]) {
+              if (mesh) mesh.visible = on;
+            }
+            redraw(null);
+          },
           field: (f, now) => {
             surface?.surface.setField(f, now);
             rivers?.surface.setField(f);
@@ -966,7 +997,8 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
     canvas: app.canvas,
     name: atlas ? 'pixi' : `pixi (${app.renderer.name}: sprites)`,
     water,
-    tile: (x, y, p) => {
+    tile: (x, y, p, origin) => {
+      tileOrigin = origin;
       at = [x, y];
       pass = p;
     },
@@ -1004,7 +1036,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
         spritePics.set(s, pic);
         s.position.set(x, y);
         if (dim) s.tint = 0xcccccc;
-        if (tile && pic.width === W && pic.height === H) {
+        if (tile && pic.width === projection.tile.w && pic.height === projection.tile.h) {
           bleeding.add(s);
           bleed(s);
         }
@@ -1041,7 +1073,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
       const key = `d${x},${y},${color},${alpha}`;
       add(key, () => keyed(key, new Graphics().poly(projection.outline([x, y]).flat()).fill({ color, alpha })));
     },
-    road: (x, y, color, path, width = H / 32, alpha = 1, key) => {
+    road: (x, y, color, path, width = projection.tile.h / 32, alpha = 1, key) => {
       if (collecting && atlas && key) {
         const pic = shape(`r${key},${color},${width},${alpha}`, (g) => {
           g.globalAlpha = alpha;
@@ -1249,8 +1281,11 @@ export function canvasPen(host: HTMLElement, width: number, height: number, back
         // A dimmed picture is drawn from a copy made once: setting the context's filter for every tile took
         // half of Firefox's time in a big map, since it parses the filter string each time.
         const src = dim ? dimmed(pic) : pic;
-        const b = tile && pic.width === W && pic.height === H ? seamBleed(c.getTransform().a) : 0;
-        if (b) c.drawImage(src, x - b / 2, y - b / 2, W + b, H + b);
+        const b =
+          tile && pic.width === projection.tile.w && pic.height === projection.tile.h
+            ? seamBleed(c.getTransform().a)
+            : 0;
+        if (b) c.drawImage(src, x - b / 2, y - b / 2, projection.tile.w + b, projection.tile.h + b);
         else c.drawImage(src, x, y);
       };
       call.pic = pic;
@@ -1270,7 +1305,7 @@ export function canvasPen(host: HTMLElement, width: number, height: number, back
         c.fill();
         c.globalAlpha = 1;
       }),
-    road: (x, y, color, path, width = H / 32, alpha = 1) =>
+    road: (x, y, color, path, width = projection.tile.h / 32, alpha = 1) =>
       push((c) => {
         c.globalAlpha = alpha;
         c.strokeStyle = css(color);
@@ -1372,10 +1407,10 @@ export function canvasPen(host: HTMLElement, width: number, height: number, back
       changed = false;
       shownKey = key;
       // What is on the screen, in map pixels, with a tile and a bit of room for what slides and bleeds.
-      const left = -dx / scale - 2 * W;
-      const top = -dy / scale - 2 * H;
-      const right = (width - dx) / scale + 2 * W;
-      const bottom = (height - dy) / scale + 2 * H;
+      const left = -dx / scale - 2 * projection.tile.w;
+      const top = -dy / scale - 2 * projection.tile.h;
+      const right = (width - dx) / scale + 2 * projection.tile.w;
+      const bottom = (height - dy) / scale + 2 * projection.tile.h;
       // The transform carries the pixel ratio, so the drawing code works in CSS pixels.
       c.setTransform(ratio, 0, 0, ratio, 0, 0);
       c.fillStyle = '#000';
@@ -1427,12 +1462,12 @@ const PROHIBITED: Record<Direction, Direction[]> = {
 };
 function roadPath(dirs: Direction[], p: PathSink) {
   const pts = dirs.map((d) => projection.anchor(d));
-  const [cx, cy] = [W / 2, H / 2];
+  const [cx, cy] = [projection.tile.w / 2, projection.tile.h / 2];
   if (pts.length === 0) {
-    p.moveTo(0.35 * W, 0.35 * H);
-    p.lineTo(0.65 * W, 0.65 * H);
-    p.moveTo(0.35 * W, 0.65 * H);
-    p.lineTo(0.65 * W, 0.35 * H);
+    p.moveTo(0.35 * projection.tile.w, 0.35 * projection.tile.h);
+    p.lineTo(0.65 * projection.tile.w, 0.65 * projection.tile.h);
+    p.moveTo(0.35 * projection.tile.w, 0.65 * projection.tile.h);
+    p.lineTo(0.65 * projection.tile.w, 0.35 * projection.tile.h);
   } else if (pts.length === 1) {
     p.moveTo(cx, cy);
     p.lineTo(...pts[0]);
@@ -1475,7 +1510,15 @@ const PATH_TURNS: TextStyle = { color: 0x000000, font: 'sans-serif', size: 12, p
 const pathColor = (turns: number) => (turns > 0 ? 0xffff00 : 0x00ff00);
 
 /** Draw operations on a layer, loading what they need first. */
-async function paint(pen: Pen, layer: Layer, ops: Op[], pics: ReturnType<typeof pictures>) {
+async function paint(
+  pen: Pen,
+  layer: Layer,
+  ops: Op[],
+  pics: ReturnType<typeof pictures>,
+  rows: number,
+  /** Called once the ops are drawn, to add what the layer holds besides them (art placed by rule). */
+  after?: (pen: Pen) => void,
+) {
   const images = await Promise.all(
     ops.map((op) =>
       op.k === 'image' ? (op.fade ? pics.gray(op.src) : pics.get(op.src)).catch(() => null) : Promise.resolve(null),
@@ -1494,8 +1537,8 @@ async function paint(pen: Pen, layer: Layer, ops: Op[], pics: ReturnType<typeof 
   pen.begin(layer);
   const firstBorder = ops.findIndex((o) => o.k === 'border');
   ops.forEach((op, i) => {
-    pen.tile?.(op.x, op.y, passOf.get(op) ?? 0);
-    const [ox, oy] = projection.origin(op.x, op.y);
+    const [ox, oy] = projection.origin(op.x, op.y, rows);
+    pen.tile?.(op.x, op.y, passOf.get(op) ?? 0, [ox, oy]);
     const shade = (c: number) => ('dim' in op && op.dim ? fogged(c) : c);
     switch (op.k) {
       case 'image': {
@@ -1506,12 +1549,15 @@ async function paint(pen: Pen, layer: Layer, ops: Op[], pics: ReturnType<typeof 
           op.at === 'tile'
             ? [0, 0]
             : op.at === 'bottom'
-              ? [0, H - ih]
+              ? [0, projection.tile.h - ih]
               : op.at === 'center'
-                ? [(W - iw) / 2, (H - ih) / 2]
+                ? [(projection.tile.w - iw) / 2, (projection.tile.h - ih) / 2]
                 : op.at === 'large'
-                  ? [(W - iw) / 2, H - ih > 0 ? (H - ih) / 2 : H - ih]
-                  : [(W - iw) / 2, (H - ih) / 2 - UNIT_OFFSET];
+                  ? [
+                      (projection.tile.w - iw) / 2,
+                      projection.tile.h - ih > 0 ? (projection.tile.h - ih) / 2 : projection.tile.h - ih,
+                    ]
+                  : [(projection.tile.w - iw) / 2, (projection.tile.h - ih) / 2 - UNIT_OFFSET];
         pen.image(img, ox + Math.trunc(dx), oy + Math.trunc(dy), !!op.dim, op.at === 'tile');
         return;
       }
@@ -1545,8 +1591,8 @@ async function paint(pen: Pen, layer: Layer, ops: Op[], pics: ReturnType<typeof 
         const style = op.emph ? POPULATION_EMPH : POPULATION;
         pen.text(
           String(op.population),
-          ox + W / 2,
-          oy + (H - style.size) / 2,
+          ox + projection.tile.w / 2,
+          oy + (projection.tile.h - style.size) / 2,
           { ...style, color: shade(op.color) },
           true,
         );
@@ -1554,12 +1600,26 @@ async function paint(pen: Pen, layer: Layer, ops: Op[], pics: ReturnType<typeof 
       }
       case 'label':
         // The classic colony labels: the name below the tile.
-        pen.text(op.name, ox + W / 2 + 1, oy + H, { ...NAME, color: shade(op.rgb) }, true);
+        pen.text(
+          op.name,
+          ox + projection.tile.w / 2 + 1,
+          nameTop(oy, NAME.size),
+          { ...NAME, color: shade(op.rgb) },
+          true,
+        );
         return;
       // MapViewer.displayPath: half-transparent lines 5 wide, then 20-pixel marks.
       case 'pathLine': {
-        const [tx, ty] = projection.origin(...op.to);
-        pen.line(ox + W / 2, oy + H / 2, tx + W / 2, ty + H / 2, pathColor(op.turns), 5, 0.5);
+        const [tx, ty] = projection.origin(...op.to, rows);
+        pen.line(
+          ox + projection.tile.w / 2,
+          oy + projection.tile.h / 2,
+          tx + projection.tile.w / 2,
+          ty + projection.tile.h / 2,
+          pathColor(op.turns),
+          5,
+          0.5,
+        );
         return;
       }
       case 'grid':
@@ -1577,7 +1637,7 @@ async function paint(pen: Pen, layer: Layer, ops: Op[], pics: ReturnType<typeof 
         // All the borders at once, at the first: joined up, they have no seams at the tiles' corners.
         if (i === firstBorder) {
           const borders = ops.filter((o): o is Extract<Op, { k: 'border' }> => o.k === 'border');
-          for (const [rgb, paths] of borderPaths(borders)) pen.outline(paths, rgb, 4, 0.8);
+          for (const [rgb, paths] of borderPaths(borders, rows)) pen.outline(paths, rgb, 4, 0.8);
         }
         return;
       case 'modernLabel': {
@@ -1590,8 +1650,8 @@ async function paint(pen: Pen, layer: Layer, ops: Op[], pics: ReturnType<typeof 
         const height = vPad + styles.reduce((h, s, i) => h + s.size + (i > 0 ? linePad : 0), 0);
         const left = op.left;
         const leftW = !left ? 0 : 'capital' in left ? height : pen.measure(left.text, font) + hPad;
-        let x = ox + W / 2 - width / 2 - (left ? leftW + spacing : 0);
-        const y = oy + H - height / 2;
+        let x = ox + projection.tile.w / 2 - width / 2 - (left ? leftW + spacing : 0);
+        const y = boxTop(oy, height);
         if (left) {
           pen.rect(x, y, leftW, height, bg, 0.5);
           if ('capital' in left) {
@@ -1662,22 +1722,52 @@ async function paint(pen: Pen, layer: Layer, ops: Op[], pics: ReturnType<typeof 
         return;
       }
       case 'tileName':
-        pen.text(op.name, ox + W / 2, oy + H / 2 - NAME.size / 2, { ...NAME, size: 11 }, true);
+        pen.text(
+          op.name,
+          ox + projection.tile.w / 2,
+          oy + projection.tile.h / 2 - NAME.size / 2,
+          { ...NAME, size: 11 },
+          true,
+        );
         return;
       case 'tint':
         return pen.diamond(ox, oy, op.rgb, TINT_ALPHA);
       case 'debugText': {
         // TileViewer draws the text at the tile's middle; a tile with several lines stacks them there.
         const step = NAME.size - 1;
-        const top = oy + H / 2 - (step * op.lines.length) / 2;
-        op.lines.forEach((line, n) => pen.text(line, ox + W / 2, top + n * step, { ...NAME, size: 11 }, true));
+        const top = oy + projection.tile.h / 2 - (step * op.lines.length) / 2;
+        op.lines.forEach((line, n) =>
+          pen.text(line, ox + projection.tile.w / 2, top + n * step, { ...NAME, size: 11 }, true),
+        );
         return;
       }
       case 'pathMark':
-        pen.circle(ox + W / 2, oy + H / 2, 10, pathColor(op.turns), 0x000000, 0.5);
-        if (op.turns > 0) pen.label(String(op.turns), ox + W / 2, oy + H / 2, PATH_TURNS);
+        pen.circle(ox + projection.tile.w / 2, oy + projection.tile.h / 2, 10, pathColor(op.turns), 0x000000, 0.5);
+        if (op.turns > 0)
+          pen.label(String(op.turns), ox + projection.tile.w / 2, oy + projection.tile.h / 2, PATH_TURNS);
         return;
     }
+  });
+  after?.(pen);
+}
+
+/**
+ * The art the Tileset's layers place by rule (tile-art.ts), added to the layer being drawn after its ops, in a pass of
+ * its own over them. Nothing is called, made or looked at when no layer is registered.
+ */
+function placeArt(pen: Pen, map: MapView, ops: Op[]) {
+  const active = tileArtLayers();
+  if (active.length === 0) return;
+  let top = -1;
+  for (const op of ops) top = Math.max(top, passOf.get(op) ?? 0);
+  const pass = top + 1;
+  const typeAt = (x: number, y: number) => {
+    const c = map.tiles.charCodeAt(y * map.w + x) - 65;
+    return c >= 0 ? map.types[c] : null;
+  };
+  placeTileArt(active, { w: map.w, h: map.h, typeAt }, projection, ([x, y], p) => {
+    pen.tile?.(x, y, pass, projection.origin(x, y, map.h));
+    pen.image(p.pic, p.x, p.y, false, false);
   });
 }
 
@@ -1739,6 +1829,18 @@ export function mapDrawer(
   setMotion(moveMs: number, blinkMs: number, style: ActiveStyle): void;
   /** Which of the terrain animates (FreeCol's terrain animations and graphics quality options); off shows the still map. */
   setTerrainAnimation(mode: TerrainAnimation): void;
+  /**
+   * The Map view was switched (#530; the projection is already the new one): draw the map again in it. The caller
+   * shows its new view after.
+   */
+  viewSwitched(): void;
+  /** A layer of art placed by rule was registered or unregistered (tile-art.ts): draw the map again with it. */
+  tileArtChanged(): void;
+  /**
+   * Load the art from another manifest under the art base (a Map view's Tileset, #535), and draw the map again with
+   * it. The same manifest does nothing; before the first draw it only names what the first draw loads.
+   */
+  useManifest(manifest: string): Promise<void>;
   /** FreeCol's colony labels option; the map is drawn again when it changes. */
   setColonyLabels(labels: ColonyLabels): void;
   /** The whole map's terrain, explored or not, which the shader water's field is made from from then on. */
@@ -1749,7 +1851,7 @@ export function mapDrawer(
   resources(): Resources | null;
   /**
    * Draw some tiles of the map as the map draws them, without units, into a new canvas in `host`, as
-   * TileViewer.displayColonyTiles draws the colony panel's tiles: `centre` at (W, H + top) of a canvas
+   * TileViewer.displayColonyTiles draws the colony panel's tiles: `centre` at the block's middle tile, `top` down, of a canvas
    * 3 tiles wide and 3 high plus `top` above for art taller than its tile. Returns what removes it.
    */
   drawTiles(host: HTMLElement, centre: [number, number], tiles: [number, number][], top: number): () => void;
@@ -1765,7 +1867,7 @@ export function mapDrawer(
   /** The map last drawn, which drawTiles draws from. */
   let drawn: MapView | null = null;
   /** What redraws each open drawTiles canvas from the scene of a new map. */
-  const panels = new Set<(ops: Op[]) => void>();
+  const panels = new Set<(ops: Op[], rows: number) => void>();
   /** The steps the Engine told of since the last map was asked to be drawn. */
   let steps: Step[] = [];
   /** How many steps have come in all, and what is called before each run of a batch plays (onRun). */
@@ -1806,6 +1908,8 @@ export function mapDrawer(
   let baseNext = 0;
   /** How the water is drawn: as the shader water once the pen and the Tileset can (#409). */
   let waterDrawing: WaterDrawing = 'flipbook';
+  /** Whether the shader water is drawn: it is the Isometric view's; the Top-down view (#530) has flat tiles. */
+  const surfaceOn = () => waterDrawing === 'surface' && currentView() === 'isometric';
   /** The shader water's field last made, and the map and tiles it was made from. */
   let field: WaterField | null = null;
   let fieldOf = '';
@@ -1822,9 +1926,26 @@ export function mapDrawer(
   /** The key of the river mesh drawn now, '' for none. */
   let riverMesh = '';
 
+  /** The manifest the art is loaded from, which useManifest changes (#535: a Map view's Tileset). */
+  let manifestNow = manifest;
+  async function loadArt(name: string): Promise<Resources> {
+    const art = (await (await fetch(artBase + name)).json()) as Art;
+    return resources(art.layers, art.files);
+  }
+  /** The water's look and how it is drawn, from the art `res` now holds, for a pen. */
+  async function lookOfArt(p: Pen) {
+    look = waterLook(res!);
+    const waterArt = async () =>
+      paintedWaterAtlas(
+        await Promise.all(
+          ['ocean', 'highSeas', 'lake'].map((kind) => pics.get(res!.path(`image.tile.model.tile.${kind}.center`)!)),
+        ),
+      );
+    waterDrawing = await waterDrawingFor(look, p.water, waterArt);
+  }
+
   async function init() {
-    const art = (await (await fetch(artBase + manifest)).json()) as Art;
-    res = resources(art.layers, art.files);
+    res = await loadArt(manifestNow);
     onManifest();
     // resize() swaps in a new array, so a changed size is a different one.
     const startSize = size;
@@ -1840,19 +1961,12 @@ export function mapDrawer(
     // The window may have changed while PixiJS started.
     if (size !== startSize) p.resize(...size);
     pen = p;
-    look = waterLook(res);
-    const waterArt = async () =>
-      paintedWaterAtlas(
-        await Promise.all(
-          ['ocean', 'highSeas', 'lake'].map((kind) => pics.get(res!.path(`image.tile.model.tile.${kind}.center`)!)),
-        ),
-      );
-    waterDrawing = await waterDrawingFor(look, p.water, waterArt);
+    await lookOfArt(p);
   }
 
   async function riversNow(map: MapView, ground: StaticScene) {
     if (!pen?.water?.rivers) return;
-    const enabled = waterDrawing === 'surface';
+    const enabled = surfaceOn();
     const key = enabled ? `${map.w}:${map.h}:${map.tiles}:${JSON.stringify(map.rivers)}` : '';
     if (key === riverKey) return;
     riverKey = key;
@@ -2066,7 +2180,11 @@ export function mapDrawer(
     const alpha =
       !sliding && ((view.mode === 'units' && view.active) || tileCursor) ? blink(now - blinkFrom, blinkMs) : 1;
     if (sliding) {
-      const [dx, dy] = slide(sliding.track, now - sliding.since, actor ? projection.origin(...actor.tile) : undefined);
+      const [dx, dy] = slide(
+        sliding.track,
+        now - sliding.since,
+        actor && view?.map ? projection.origin(...actor.tile, view.map.h) : undefined,
+      );
       pen.actors(dx, dy, 1);
     } else {
       pen.actors(0, 0, cursorBlinks ? 1 : alpha);
@@ -2091,7 +2209,7 @@ export function mapDrawer(
     if (!sliding || !view) return null;
     const [ex, ey] = sliding.track.points[sliding.track.points.length - 1];
     const [cx, cy] = view.centre;
-    if (cx !== ex + W / 2 || cy !== ey + H / 2) return null;
+    if (cx !== ex + projection.tile.w / 2 || cy !== ey + projection.tile.h / 2) return null;
     // In whole map pixels, as the actors' offset is: the unit stays still on the screen.
     const [dx, dy] = slide(sliding.track, now - sliding.since).map(Math.round);
     return [cx + dx, cy + dy];
@@ -2143,8 +2261,8 @@ export function mapDrawer(
     animateBase();
     // The shader water moves at the screen's frame rate.
     const moving = waterMotion(terrain);
-    if (waterDrawing === 'surface' && moving) pen?.water?.time(performance.now(), moving.rivers);
-    if (waterDrawing === 'surface') pen?.water?.fading(performance.now());
+    if (surfaceOn() && moving) pen?.water?.time(performance.now(), moving.rivers);
+    if (surfaceOn()) pen?.water?.fading(performance.now());
     if (sliding || lifting || (view?.mode === 'units' && view.active) || (view?.mode === 'terrain' && view.selected))
       camera();
   }
@@ -2157,8 +2275,8 @@ export function mapDrawer(
     const key = `${modes.id}|${JSON.stringify(ops)}`;
     if (key !== shown) {
       shown = key;
-      await paint(pen, 1, [...modes.ops, ...ops.filter((op) => !isCursorMarker(op))], pics);
-      await paint(pen, 4, ops.filter(isCursorMarker), pics);
+      await paint(pen, 1, [...modes.ops, ...ops.filter((op) => !isCursorMarker(op))], pics, view.map?.h ?? 0);
+      await paint(pen, 4, ops.filter(isCursorMarker), pics, view.map?.h ?? 0);
     }
     camera();
   }
@@ -2202,13 +2320,13 @@ export function mapDrawer(
       // Not kept until all three are drawn: a draw cut short leaves them to be drawn again.
       painted = null;
       await riversNow(map, ground);
-      await paint(pen!, 5, riverBase ?? ground.base, pics);
-      await paint(pen!, 0, ground.below, pics);
-      await paint(pen!, 7, ground.above, pics);
+      await paint(pen!, 5, riverBase ?? ground.base, pics, map.h);
+      await paint(pen!, 0, ground.below, pics, map.h, (p) => placeArt(p, map, ground.below));
+      await paint(pen!, 7, ground.above, pics, map.h);
       painted = ground;
     }
-    await paint(pen!, 6, rest, pics);
-    await paint(pen!, 2, actors, pics);
+    await paint(pen!, 6, rest, pics, map.h);
+    await paint(pen!, 2, actors, pics, map.h);
     // The layer and its offset change together: no frame draws between them.
     actor = holds;
     camera();
@@ -2248,7 +2366,7 @@ export function mapDrawer(
   function slideEarly(step: Step) {
     if (!pen || moveMs <= 0 || step.speed !== null || !drawn?.ourTurn) return;
     const now = performance.now();
-    const next = track([step.from, step.to], moveMs);
+    const next = track([step.from, step.to], moveMs, drawn.h);
     const tiles: [number, number][] = [step.from, step.to];
     const prev = sliding;
     if (prev) {
@@ -2298,6 +2416,19 @@ export function mapDrawer(
     }
   }
 
+  /** Draw the map again from scratch: its scene, its pictures and the actors' places are no longer what is drawn. */
+  function drawAgain() {
+    painted = null;
+    last = null;
+    sliding = null;
+    actor = null;
+    shown = '';
+    baseKey = '';
+    pen?.water?.show?.(currentView() === 'isometric');
+    const again = drawn;
+    if (again) drawing = drawing.then(() => drawNow(again, []));
+  }
+
   async function drawNow(map: MapView, moved: Step[]) {
     const before = drawn;
     drawn = map;
@@ -2317,7 +2448,7 @@ export function mapDrawer(
     if (!kept) {
       // The ground just explored is painted at once, never waiting for the water's field: it fades in when made
       // (WaterPen.field). Only the first field of a map is waited for, so the map does not show without water.
-      if (waterDrawing === 'surface') {
+      if (surfaceOn()) {
         const made = waterFieldNow([map, ground]);
         if (field && fieldMap === `${map.w}x${map.h}`) void made.catch(console.warn);
         else await made;
@@ -2325,9 +2456,9 @@ export function mapDrawer(
       pics.retain(ground.base);
       // The panels draw no units, and FreeCol's water pictures: under the shader water the ground has none.
       if (panels.size) {
-        const still = waterDrawing === 'flipbook' ? ground : staticScene(map, res!, colonyLabels);
+        const still = surfaceOn() ? staticScene(map, res!, colonyLabels) : ground;
         const ops = [...still.base, ...still.below, ...still.above];
-        panels.forEach((render) => render(ops));
+        panels.forEach((render) => render(ops, map.h));
       }
     }
     // A slide that set off early, on the Engine's word of the step, goes on: this map puts the unit on the tile it
@@ -2347,7 +2478,7 @@ export function mapDrawer(
       await paintScene(map, ground, units, way);
       slideMark('painted');
       const now = performance.now();
-      const next = track(way.tiles, stepTime);
+      const next = track(way.tiles, stepTime, map.h);
       // A move made while the same unit still slides to where this one sets off from carries on from where it is.
       const prev = sliding;
       const carry =
@@ -2382,7 +2513,7 @@ export function mapDrawer(
     last = { ground, units };
     // A redraw that explores nothing more (the server often sends several maps in a row) leaves a fade under way alone.
     if (covers.length) {
-      await paint(pen!, 3, covers, pics);
+      await paint(pen!, 3, covers, pics, map.h);
       lifting = moveMs > 0 ? { since: performance.now() } : null;
     }
     await showNow();
@@ -2403,7 +2534,37 @@ export function mapDrawer(
       // The field made from the explored tiles is made again from the whole map, behind whatever is drawn.
       const now = drawn;
       const ground = last?.ground;
-      if (now && ground && waterDrawing === 'surface') void waterFieldNow([now, ground]).catch(console.warn);
+      if (now && ground && surfaceOn()) void waterFieldNow([now, ground]).catch(console.warn);
+    },
+    viewSwitched() {
+      // The projection changed (switchView in view.ts): the scene, the pictures and the actors' places are the old one's.
+      drawAgain();
+    },
+    tileArtChanged() {
+      // A layer was registered or unregistered (tile-art.ts): the chunks are built again with or without its pictures.
+      drawAgain();
+    },
+    useManifest(name) {
+      if (name === manifestNow) return Promise.resolve();
+      manifestNow = name;
+      // Before the first draw the page has not loaded any art yet: init loads this one.
+      if (!pen) return Promise.resolve();
+      const p = pen;
+      const done = drawing.then(async () => {
+        const next = await loadArt(name);
+        if (manifestNow !== name) return;
+        res = next;
+        await lookOfArt(p);
+        // What the old art's look made: the shader water's field and the river mesh.
+        fieldOf = '';
+        riverKey = '';
+        riverMesh = '';
+        riverBase = null;
+        p.water?.rivers?.(null);
+        drawAgain();
+      });
+      drawing = done.catch(console.warn);
+      return done;
     },
     setColonyLabels(labels) {
       if (labels === colonyLabels) return;
@@ -2462,19 +2623,27 @@ export function mapDrawer(
       const [blockW, blockH] = projection.blockSize();
       const pen = canvasPen(host, blockW, blockH + top, false);
       const keep = new Set(tiles.map(([x, y]) => `${x},${y}`));
-      const [cx, cy] = projection.origin(...centre);
       // The tiles' terrain, items, roads and settlement; not the units, chips, fog or labels the map adds.
-      const render = (all: Op[]) => {
+      const render = (all: Op[], rows: number) => {
+        const [cx, cy] = projection.origin(...centre, rows);
         const ops = all.filter(
           (op) => keep.has(`${op.x},${op.y}`) && ((op.k === 'image' && op.at !== 'unit') || op.k === 'road'),
         );
+        // A tile with no picture (off the map, where the Top-down view's panel would show its pale background) is
+        // drawn as the unexplored ground is.
+        if (currentView() === 'topdown') {
+          for (const [x, y] of tiles) {
+            if (!ops.some((op) => op.k === 'image' && op.x === x && op.y === y))
+              ops.unshift({ k: 'image', x, y, src: flatSrc(0, 'none', ''), at: 'tile' });
+          }
+        }
         // The centre tile is the block's middle one.
         const [mx, my] = projection.block(1, 1);
-        void paint(pen, 0, ops, pics).then(() => pen.show(mx - cx, my + top - cy, 1));
+        void paint(pen, 0, ops, pics, rows).then(() => pen.show(mx - cx, my + top - cy, 1));
       };
       // Drawn from the map last drawn, and again with each map after it: a colony just founded is not in the one
       // drawn before the panel opened.
-      if (drawn && res) render(scene(drawn, res, colonyLabels));
+      if (drawn && res) render(scene(drawn, res, colonyLabels), drawn.h);
       panels.add(render);
       return () => {
         panels.delete(render);
