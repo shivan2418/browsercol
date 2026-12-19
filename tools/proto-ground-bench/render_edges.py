@@ -293,7 +293,7 @@ if spec.startswith('usa:') and opt.get('forest', 'trees') == 'sheet':
 # The map says which tiles hold a river and which neighbours each joins (usa-rivers.json: bit 0 N, 1 E, 2 S, 3 W,
 # 16 = a major river). The channel runs through a point near each tile's centre, corners cut, and widens downstream.
 tree_clear = peak_clear = 1.
-if spec.startswith('usa:') and opt.get('rivers', 'sheet') == 'code':    # the first try: a channel drawn by code
+if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'curve':
     RIV = json.load(open(HERE / 'usa-rivers.json'))
     DIRS = ((0, -1), (1, 0), (0, 1), (-1, 0))
     rr = np.random.default_rng(23)
@@ -342,16 +342,21 @@ if spec.startswith('usa:') and opt.get('rivers', 'sheet') == 'code':    # the fi
         if parent[a] is not None:
             acc[parent[a]] += acc[a]
     def half(a):                                                   # half the channel's width at this tile, in tiles
-        h = .03 + .011 * acc[a] ** .5
-        return min(.1, max(h, .07) if major[a] else h)
+        h = .042 + .012 * acc[a] ** .5
+        return min(.12, max(h, .085) if major[a] else h)
     dist = np.full((H, W), 1e3, np.float32)                        # pixels from the water's edge; below 0 is water
+    along = np.zeros((H, W), np.float32)                           # pixels along the river, counted from its mouth
+    across = np.zeros((H, W), np.float32)                          # -1 and 1 are the two water's edges, 0 midstream
+    far_up = {}                                                    # tiles from the mouth, along the river
+    for a in order:
+        far_up[a] = 0. if parent[a] is None else far_up[parent[a]] + float(np.hypot(pos[a][0] - pos[parent[a]][0], pos[a][1] - pos[parent[a]][1]))
     REACH = T * .3
 
     # A slow sideways drift bends the whole channel, so a run of tiles in a row is never a ruled line.
     bend_x = T * (.2 * noise(1.5, 94) + .1 * noise(.6, 95))
     bend_y = T * (.2 * noise(1.5, 96) + .1 * noise(.6, 97))
 
-    def stamp(px, py, hw):
+    def stamp(px, py, hw, s_here, tx, ty):
         iy, ix = int(min(max(py, 0), H - 1)), int(min(max(px, 0), W - 1))
         px, py = px + bend_x[iy, ix], py + bend_y[iy, ix]
         r = hw + REACH
@@ -359,52 +364,75 @@ if spec.startswith('usa:') and opt.get('rivers', 'sheet') == 'code':    # the fi
         if xa >= xb or ya >= yb:
             return
         yy, xx = np.mgrid[ya:yb, xa:xb]
-        np.minimum(dist[ya:yb, xa:xb], np.hypot(xx - px, yy - py) - hw, out=dist[ya:yb, xa:xb])
+        d = np.hypot(xx - px, yy - py)
+        nearer = d - hw < dist[ya:yb, xa:xb]
+        dist[ya:yb, xa:xb][nearer] = (d - hw)[nearer]
+        along[ya:yb, xa:xb][nearer] = s_here
+        side = np.sign((xx - px) * ty - (yy - py) * tx)
+        # Inside the water the strip is squeezed to the channel's width; the bank beyond keeps its own size.
+        across[ya:yb, xa:xb][nearer] = (side * np.where(d < hw, d / hw, 1 + (d - hw) / (T * .075)))[nearer]
 
     def px_of(p):
         return (p[0] - x0 + PAD) * T, (p[1] - y0 + PAD) * T
 
-    def curve(p0, c, p1, w0, wc, w1):                              # from p0 to p1, bending toward c
+    def curve(p0, c, p1, w0, wc, w1, s0=0., s1=0.):                # from p0 to p1, bending toward c
         (ax, ay), (cx, cy), (bx, by) = px_of(p0), px_of(c), px_of(p1)
         if max(ax, cx, bx) < -T or min(ax, cx, bx) > W + T or max(ay, cy, by) < -T or min(ay, cy, by) > H + T:
             return
         n = int((np.hypot(cx - ax, cy - ay) + np.hypot(bx - cx, by - cy)) / 1.5) + 2
         for t in np.linspace(0, 1, n):
             u = 1 - t
+            tx, ty = 2 * u * (cx - ax) + 2 * t * (bx - cx), 2 * u * (cy - ay) + 2 * t * (by - cy)
             stamp(u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by,
-                  (u * u * w0 + 2 * u * t * wc + t * t * w1) * T)
+                  (u * u * w0 + 2 * u * t * wc + t * t * w1) * T, (s0 + (s1 - s0) * t) * T, tx, ty)
 
     mid = lambda p, q: ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
     for a in adj:
         down = parent[a]
         ups = [n for n in adj[a] if parent.get(n) == a]
         ha = half(a)
+        sa = far_up[a]
         if a in mouth:                                             # the mouth: the channel flares into the sea or lake
-            end, hend = mouth[a], ha * 1.9
+            end, hend, s_end = mouth[a], ha * 1.9, sa - .6
         elif down is not None:
-            end, hend = mid(pos[a], pos[down]), (ha + half(down)) / 2
+            end, hend, s_end = mid(pos[a], pos[down]), (ha + half(down)) / 2, (sa + far_up[down]) / 2
         else:
-            end, hend = pos[a], ha * .6
+            end, hend, s_end = pos[a], ha * .6, sa
         if not ups:                                                # a source: the channel starts as a trickle
-            curve(pos[a], mid(pos[a], end), end, ha * .35, ha * .8, hend)
+            curve(pos[a], mid(pos[a], end), end, ha * .35, ha * .8, hend, sa, s_end)
         for n in ups:
             hn = (ha + half(n)) / 2
-            curve(mid(pos[a], pos[n]), pos[a], end, hn, max(hn, ha * .9), hend)
-    dist += T * .012 * noise(.3, 91) + T * .008 * noise(.12, 92)   # an uneven bank
-    water_a = smooth(.8, -.8, dist)[..., None]
-    lake_t = tex('lake', 8)
-    rim, mid_c = lake_t * np.array([.62, .98, 1.08], np.float32), lake_t * np.array([.4, .76, 1.02], np.float32)
-    depth = smooth(-.5, -T * .09, dist)[..., None]
-    river = rim * (1 - depth) + mid_c * depth
-    # The water lies a little below the ground: the bank on the lit side throws a thin shadow onto it.
-    cast = smooth(-.5, 1., np.roll(dist, (max(1, round(T * .035)), max(1, round(T * .025))), (0, 1)))[..., None]
-    river = river * (1 - .22 * cast)
-    damp = smooth(T * .07, 0, dist)[..., None]                     # damp earth at the water's edge
-    lush = smooth(T * .28, T * .02, dist + T * .08 * noise(1.1, 93))[..., None]   # greener ground along the river
-    grey = img.mean(-1, keepdims=True)
-    img = img * (1 - .4 * lush) + np.clip(grey * np.array([.72, 1.12, .5], np.float32), 0, 1) * (.4 * lush)
-    img = img * (1 - .12 * damp)
-    img = img * (1 - water_a) + river * water_a
+            curve(mid(pos[a], pos[n]), pos[a], end, hn, max(hn, ha * .9), hend, (sa + far_up[n]) / 2, s_end)
+    # The painted strip (art/river-strips.png: three straight stretches of river with their banks) runs along the
+    # channel: along the river is along the strip, and the strip's water is squeezed between the channel's edges.
+    sp = np.asarray(Image.open(HERE / 'art' / 'river-strips.png').convert('RGB'), np.float32) / 255
+    mg = np.minimum(sp[..., 0], sp[..., 2]) - sp[..., 1]
+    sp_a = 1 - np.clip((mg + .02) / .14, 0, 1)
+    sp_m = np.clip((mg + .05) / .6, 0, 1)[..., None]
+    sp = np.clip((sp - sp_m * np.array([1, 0, 1], np.float32)) / np.maximum(1 - sp_m, .2), 0, 1)
+    sp -= np.clip(np.minimum(sp[..., 0], sp[..., 2]) - sp[..., 1], 0, 1)[..., None] * np.array([1, 0, 1], np.float32)
+    sp = np.dstack([sp, sp_a])
+    SW = sp.shape[1]
+    ramp = np.clip(np.minimum(np.arange(SW), SW - 1 - np.arange(SW)) / 120, 0, 1)[None, :, None]
+    sp = sp * ramp + np.roll(sp, SW // 2, 1) * (1 - ramp)          # the strip's two ends meet without a seam
+    K = 40 / (T * .075)                                            # strip pixels to a picture pixel (40 = its half water)
+    sx = (along * K).astype(np.int64) % SW
+    off = np.where(np.abs(across) < 1, across * 40, np.sign(across) * (40 + (np.abs(across) - 1) * 40))
+    pick = noise(3., 98)                                           # which stretch: it changes slowly along the land
+    look = np.zeros((H, W, 4), np.float32)
+    for i, cy in enumerate((171, 512, 853)):
+        wgt = np.clip(1 - np.abs(pick * 2.2 + 1 - i), 0, 1)[..., None] if i != 1 else None
+        row = np.clip(cy + off, cy - 110, cy + 110).astype(np.int64)
+        got = sp[row, sx] * (np.abs(off) < 108)[..., None]
+        if i == 1:
+            mid_look = got
+        else:
+            look += got * wgt
+    wsum = np.clip(1 - np.abs(pick * 2.2 + 1), 0, 1) + np.clip(1 - np.abs(pick * 2.2 - 1), 0, 1)
+    look += mid_look * (1 - wsum)[..., None]
+    near_r = (dist < REACH - 2)[..., None]
+    water_a = (look[..., 3:] * near_r)
+    img = img * (1 - water_a) + look[..., :3] * water_a
     covered = np.maximum(covered, water_a[..., 0])
     # Trees stay off the water, and off the strip just south of it that their crowns would hide.
     south = dist.copy()
@@ -416,7 +444,7 @@ if spec.startswith('usa:') and opt.get('rivers', 'sheet') == 'code':    # the fi
 
 # --- rivers: painted pieces, one per river tile, chosen by which neighbours the tile joins ------------------------------
 # art/river-minor.png is a painted 6x6 sheet of river tiles (river_guide.py); layout-river.json gives each cell's joins.
-if spec.startswith('usa:') and opt.get('rivers', 'sheet') == 'sheet':
+if spec.startswith('usa:') and opt.get('rivers', 'curve') == 'sheet':     # an earlier try: one painted piece per tile
     RIV = json.load(open(HERE / 'usa-rivers.json'))
     cells = np.array(json.load(open(HERE / 'art' / 'layout-river.json')))
     sheet = Image.open(HERE / 'art' / 'river-minor.png')
