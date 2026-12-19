@@ -271,7 +271,7 @@ for i, (ch, name) in enumerate(ORDER[1:], 1):
     covered = np.maximum(covered, lay_a)
 
 # --- forests: a canopy over the ground, from its own sheet, whose edge loosens into single trees ----------------------
-if spec.startswith('usa:') and opt.get('forest', '1') == '1':
+if spec.startswith('usa:') and opt.get('forest', 'trees') == 'sheet':
     for name in BASE_OF:
         if not (HERE / 'art' / f'edge-{name}.png').exists():
             continue
@@ -286,6 +286,47 @@ if spec.startswith('usa:') and opt.get('forest', '1') == '1':
         img = img * (1 - .3 * sh[..., None] * (1 - lay_a[..., None]))
         img = img * (1 - lay_a[..., None]) + col * lay_a[..., None]
         covered = np.maximum(covered, lay_a)
+
+# --- forests: single trees from the earlier sprite library, scattered thickly and drawn back to front ----------------
+# Every tree is whole, so nothing is cut at a tile border, and a wood's edge is simply where the trees thin out.
+SPECIES = {'coniferForest': ['fir'], 'borealForest': ['boreal'], 'broadleafForest': ['oak'] * 9 + ['autumn'],
+           'mixedForest': ['oak'] * 6 + ['fir'] * 6 + ['autumn'], 'tropicalForest': ['palm', 'jungle'], 'rainForest': ['jungle'],
+           'scrubForest': ['scrub'], 'wetlandForest': ['swamp']}
+SPACING = {'scrubForest': .3, 'borealForest': .22, 'wetlandForest': .22}          # tiles between trees; default below
+TREES = OLD / 'lolo-trees'
+if spec.startswith('usa:') and opt.get('forest', 'trees') == 'trees':
+    trng = np.random.default_rng(11)
+    todo = []
+    shade = np.zeros((H, W), np.float32)
+    for name, species in SPECIES.items():
+        mask = np.array([[n == name for n in row] for row in ORIG])
+        if not mask.any():
+            continue
+        soft = blurred(rounded(mask, seed=71, n=3, fine=.04), T * .09)
+        shade = np.maximum(shade, blurred(soft, T * .12))
+        files = [f for sp in species for f in sorted(TREES.glob(f'{sp}-*.png'))]
+        step = SPACING.get(name, .17) * float(opt.get('spacing', 1))
+        for gy in np.arange(0, MH, step):
+            for gx in np.arange(0, MW, step):
+                x, y = (gx + trng.uniform(-.45, .45) * step) * T, (gy + trng.uniform(-.45, .45) * step) * T
+                if not (0 <= x < W and 0 <= y < H) or soft[int(y), int(x)] < trng.uniform(.35, .75):
+                    continue
+                todo.append((y, x, files[trng.integers(len(files))], trng.uniform(.8, 1.15), trng.random() < .5))
+    img = img * (1 - .28 * shade[..., None])                       # the forest floor is in shade
+    canvas = Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)).convert('RGBA')
+    cache = {}
+    K = float(opt.get('tree', .44)) * T / 180                      # a 180-pixel sprite stands this many tiles tall
+    for y, x, f, sc, flip in sorted(todo, key=lambda t: t[0]):
+        key_ = (f, round(sc * 6), flip)
+        if key_ not in cache:
+            im = Image.open(f).convert('RGBA')
+            im = im.resize((max(2, round(im.width * K * key_[1] / 6)), max(2, round(im.height * K * key_[1] / 6))), Image.LANCZOS)
+            cache[key_] = im.transpose(Image.FLIP_LEFT_RIGHT) if flip else im
+        im = cache[key_]
+        canvas.alpha_composite(im, (max(0, int(x - im.width / 2)), max(0, int(y - im.height * .93))),
+                               (max(0, -int(x - im.width / 2)), max(0, -int(y - im.height * .93))))
+    img = np.asarray(canvas.convert('RGB'), np.float32) / 255
+    covered = np.maximum(covered, smooth(.2, .6, shade))
 
 # --- water: surf and shallows follow the beach sheet's own ragged edge ------------------------------------------------
 if not is_land.all():
