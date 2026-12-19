@@ -8,7 +8,7 @@ by which of the four tiles round that corner have the ground. A ground with no s
 Sand lies under all land, drawn from its own sheet (art/edge-coast.png) whose outline runs a little way out
 into the water tiles, so a strip of sand shows between a ground's edge and the sea: the beach.
 
-Usage: python3 render_edges.py <out.png> [map=all|pair|usa:x0,y0,w,h] [T=64] [grid=1] [shadow=.06] [mix=.6]
+Usage: python3 render_edges.py <out.png> [map=all|pair|usa:x0,y0,w,h] [T=64] [grid=1] [shadow=.06] [mix=.6] [labels=1] [minarea=2]
 Ground only: forests are drawn as their base ground, hills and mountains as the ground around them.
 """
 import json
@@ -71,6 +71,7 @@ if spec.startswith('usa:'):
     land_names = [n for _, n in ORDER]
     names = [[BASE_OF.get(full[min(max(y, 0), FH - 1)][min(max(x, 0), FW - 1)], full[min(max(y, 0), FH - 1)][min(max(x, 0), FW - 1)])
               for x in range(x0 - PAD, x0 + w + PAD)] for y in range(y0 - PAD, y0 + h + PAD)]
+    ORIG = [[full[min(max(y, 0), FH - 1)][min(max(x, 0), FW - 1)] for x in range(x0 - PAD, x0 + w + PAD)] for y in range(y0 - PAD, y0 + h + PAD)]
     for _ in range(3):                     # hills and mountains take the commonest ground around them
         for y in range(len(names)):
             for x in range(len(names[0])):
@@ -272,6 +273,38 @@ if not is_land.all():
     img = water * (1 - shore) + img * shore
 
 img = img[PAD * T:(MH - PAD) * T, PAD * T:(MW - PAD) * T]
+if opt.get('labels') == '1':
+    # Name each connected area of one terrain, at the tile of it nearest its middle. Where the real map has
+    # something this ground-only picture does not draw (forest, hills), say what it is drawn as.
+    from PIL import ImageDraw, ImageFont
+    letter_name = {c: n for c, n in ORDER} | {v: k for k, v in WATER.items()}
+    drawn = [[letter_name[c] for c in r] for r in MAP]
+    real = ORIG if spec.startswith('usa:') else drawn
+    pic = Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8))
+    d = ImageDraw.Draw(pic)
+    font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', max(10, T // 5))
+    seen = set()
+    for y in range(PAD, MH - PAD):
+        for x in range(PAD, MW - PAD):
+            if (y, x) in seen:
+                continue
+            area, todo = [], [(y, x)]
+            seen.add((y, x))
+            while todo:
+                cy, cx = todo.pop()
+                area.append((cy, cx))
+                for ny, nx in ((cy + 1, cx), (cy - 1, cx), (cy, cx + 1), (cy, cx - 1)):
+                    if PAD <= ny < MH - PAD and PAD <= nx < MW - PAD and (ny, nx) not in seen and real[ny][nx] == real[y][x]:
+                        seen.add((ny, nx))
+                        todo.append((ny, nx))
+            if len(area) < int(opt.get('minarea', 2)):
+                continue
+            my, mx = sum(a for a, _ in area) / len(area), sum(b for _, b in area) / len(area)
+            ty, tx = min(area, key=lambda a: (a[0] - my) ** 2 + (a[1] - mx) ** 2)
+            text = real[y][x] if real[y][x] == drawn[ty][tx] else f'{real[y][x]}\n(as {drawn[ty][tx]})'
+            d.multiline_text(((tx - PAD + .5) * T, (ty - PAD + .5) * T), text, font=font, anchor='mm', align='center',
+                             fill='white', stroke_width=max(2, T // 24), stroke_fill='black', spacing=1)
+    img = np.asarray(pic, np.float32) / 255
 if opt.get('grid') == '1':
     img = img.copy()
     img[::T] *= .75
