@@ -7,6 +7,8 @@
 // bare mesa.
 import means from '../topdown/means.json';
 import { currentView, T, type Direction } from './projection';
+import { noise, rnd, smooth } from './topdown-noise';
+import { riverDistance } from './topdown-rivers';
 import { registerTileArt, type Placed, type TileArtLayer } from './tile-art';
 import { GROUNDS, artNames, codeAt, image, nameOf, paintedGround } from './topdown-terrain';
 
@@ -47,26 +49,6 @@ export const SPRITE_PASS = 2;
 
 /** The sizes a sprite comes in: each is drawn once and used many times. */
 const SIZES = 4;
-
-/** A number in 0..1 from three whole numbers. */
-const rnd = (x: number, y: number, n: number) => {
-  let s = Math.imul(x + 7919, 2246822519) ^ Math.imul(y + 104729, 3266489917) ^ Math.imul(n + 1, 374761393);
-  s = Math.imul(s ^ (s >>> 15), 2246822519);
-  s = Math.imul(s ^ (s >>> 13), 3266489917);
-  return ((s ^ (s >>> 16)) >>> 0) / 4294967296;
-};
-/** Smooth noise in -1..1, one bump to a unit. */
-const noise = (x: number, y: number, n: number) => {
-  const [ix, iy] = [Math.floor(x), Math.floor(y)];
-  const ease = (t: number) => t * t * (3 - 2 * t);
-  const [u, v] = [ease(x - ix), ease(y - iy)];
-  const at = (dx: number, dy: number) => rnd(ix + dx, iy + dy, n);
-  return ((at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v) * 2 - 1;
-};
-const smooth = (a: number, b: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
 
 const DIRECTION: Record<string, Direction> = {
   '0,-1': 'N',
@@ -177,6 +159,11 @@ export const topdownSprites: TileArtLayer = {
         // Big woods have clearings and thin patches.
         if (species)
           soft *= 0.25 + 0.75 * smooth(-0.8, -0.3, noise(fx / 2.5, fy / 2.5, 81) + 0.45 * noise(fx / 7, fy / 7, 82));
+        // Trees stay off a river, and off the strip just south of it that their crowns would hide; peaks off its water.
+        let clear = riverDistance(fx, fy);
+        if (clear < 1 && species)
+          for (let k = 2; k < T * 0.4; k += 2) clear = Math.min(clear, riverDistance(fx, fy - k / T) + (k * 0.12) / T);
+        soft *= species ? smooth(0.02, 0.1, clear) : smooth(0, 0.16, clear);
         if (soft < need[0] + (need[1] - need[0]) * rnd(gx, gy, salt + 40)) continue;
         const name = list[Math.floor(rnd(gx, gy, salt + 60) * list.length)];
         const size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(gx, gy, salt + 80) * SIZES)) / (SIZES - 1);

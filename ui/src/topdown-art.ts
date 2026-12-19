@@ -71,9 +71,6 @@ export const riverSides = (style: string, faces: readonly Direction[]): string =
 export const flatSrc = (colour: number, marker: Marker, river = ''): string =>
   `${FLAT}${colour.toString(16).padStart(6, '0')}:${marker}:${river}`;
 
-/** The name of a marker and river with no ground under them, to draw over a painted ground tile. */
-export const markSrc = (marker: Marker, river = ''): string => `${FLAT}none:${marker}:${river}`;
-
 /** A colour as CSS, a share of the way to black (negative) or white (positive). */
 const shade = (c: number, by: number) => {
   const mix = (v: number) => Math.round(by < 0 ? v * (1 + by) : v + (255 - v) * by);
@@ -83,14 +80,11 @@ const shade = (c: number, by: number) => {
 /** The picture a flat tile's name stands for, T by T. */
 export function drawFlat(name: string): HTMLCanvasElement {
   const [colour, marker, river] = name.slice(FLAT.length).split(':');
-  const bare = colour === 'none';
-  const c = bare ? 0x55604a : Number.parseInt(colour, 16);
+  const c = Number.parseInt(colour, 16);
   const canvas = Object.assign(document.createElement('canvas'), { width: T, height: T });
   const g = canvas.getContext('2d')!;
-  if (!bare) {
-    g.fillStyle = shade(c, 0);
-    g.fillRect(0, 0, T, T);
-  }
+  g.fillStyle = shade(c, 0);
+  g.fillRect(0, 0, T, T);
   g.lineJoin = 'round';
   g.lineCap = 'round';
   const dark = shade(c, -0.35);
@@ -176,7 +170,6 @@ export function drawFlat(name: string): HTMLCanvasElement {
     }
     g.stroke();
   }
-  if (bare) return canvas;
   // The light grid line: the tile's right and bottom edges.
   g.strokeStyle = 'rgba(255, 255, 255, 0.22)';
   g.lineWidth = 1;

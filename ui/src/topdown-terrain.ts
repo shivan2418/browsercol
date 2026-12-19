@@ -86,6 +86,14 @@ export function groundCodes(
         }
       }
     }
+  // A lake that touches the sea is an inlet of it.
+  for (let i = 0; i < w * h; i++) {
+    if (codes[i] !== 'l') continue;
+    const [x, y] = [i % w, Math.floor(i / w)];
+    const sea = (nx: number, ny: number) =>
+      nx >= 0 && ny >= 0 && nx < w && ny < h && 'oh'.includes(codes[ny * w + nx] || '-');
+    if (sea(x - 1, y) || sea(x + 1, y) || sea(x, y - 1) || sea(x, y + 1)) codes[i] = 'o';
+  }
   for (let pass = 0; pass < 3; pass++)
     for (const i of relief) {
       if (codes[i]) continue;

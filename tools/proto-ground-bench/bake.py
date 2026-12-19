@@ -95,6 +95,16 @@ for folder, stems, scale in (('trees', ['oak', 'autumn', 'fir', 'boreal', 'jungl
             im = Image.open(f).convert('RGBA')
             im = im.resize((max(2, round(im.width * scale * 2)), max(2, round(im.height * scale * 2))), Image.LANCZOS)
             im.save(OUT / f'{f.stem}.webp', quality=90, method=6)
+# The rivers' water (art/river-strips.png: straight stretches of river): the calm stretch over the deep one, each a
+# quarter of the painting's size, 20 pixels of water across, its two ends meeting without a seam, its colour a little
+# duller and darker than the sea (render_edges.py).
+sp = np.asarray(Image.open(HERE / 'art' / 'river-strips.png').convert('RGB'), np.float32) / 255
+SWID = sp.shape[1]
+ramp = np.clip(np.minimum(np.arange(SWID), SWID - 1 - np.arange(SWID)) / 120, 0, 1)[None, :, None]
+sp = sp * ramp + np.roll(sp, SWID // 2, 1) * (1 - ramp)
+sp = (sp * .55 + sp.mean(-1, keepdims=True) * .45) * np.array([.82, .9, .93], np.float32)
+rows = np.vstack([sp[cy - 48:cy + 48] for cy in (512, 853)])
+Image.fromarray((np.clip(rows, 0, 1) * 255 + .5).astype(np.uint8)).resize((SWID // 4, 48), Image.LANCZOS).save(OUT / 'river-strip.webp', quality=92, method=6)
 # The average colour of each ground and of the hills, for a hill to take the colour of the ground it stands on.
 import json
 means = {n: [round(float(v), 4) for v in (np.asarray(Image.open(OUT / f'tex-{n}.webp').convert('RGB'), np.float32) / 255).mean((0, 1))] for n in GROUNDS}

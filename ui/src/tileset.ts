@@ -6,7 +6,8 @@
 // those come as a Recipe that map.ts composites and caches by id.
 import { MAP_KEY_FAMILIES, MAP_KEYS } from './map-keys';
 import { currentView, mapGrid, neighbourOnScreen, projection, type Direction, type MapViewKind } from './projection';
-import { flatSrc, lookOf, markSrc, riverSides } from './topdown-art';
+import { flatSrc, lookOf, riverSides } from './topdown-art';
+import { riverNet, riverSrc, type RiverNet } from './topdown-rivers';
 import { groundCodes, paintedGround, paintedSrc, shadeCodes } from './topdown-terrain';
 import type { Resources } from './resources';
 import type { Cursor } from './view';
@@ -732,6 +733,7 @@ function build(
   /** Every tile's ground, for the painted ground: worked out the first time a tile asks. */
   let codes: string | null = null;
   let shades: string | null = null;
+  let net: RiverNet | null = null;
   /** The Top-down view's terrain: a flat colour and a marker for the type, with the river's lines (topdown-art.ts). */
   const flat = (x: number, y: number) => {
     const type = typeAt(x, y);
@@ -739,12 +741,14 @@ function build(
     const r = riverAt([x, y]);
     const river = r ? riverSides(r.style, projection.faces) || '-' : '';
     if (type && paintedGround()) {
-      // The painted ground (topdown-terrain.ts), with the placeholder's river over it until rivers are painted too.
+      // The painted ground (topdown-terrain.ts), with its rivers over it (topdown-rivers.ts).
       // Its trees, hills and mountains are sprites (topdown-sprites.ts).
       codes ??= groundCodes(w, h, typeAt);
       shades ??= shadeCodes(w, h, typeAt);
       ops.push({ k: 'image', x, y, src: paintedSrc(codes, shades, w, h, x, y), at: 'tile' });
-      if (river) ops.push({ k: 'image', x, y, src: markSrc('none', river), at: 'tile' });
+      net ??= riverNet(w, h, codes, map.rivers);
+      const over = riverSrc(net, x, y);
+      if (over) ops.push({ k: 'image', x, y, src: over, at: 'tile' });
     } else ops.push({ k: 'image', x, y, src: flatSrc(look.colour, look.marker, river), at: 'tile' });
   };
   const animated = (x: number, y: number) => {
