@@ -65,7 +65,7 @@ const DIRECTION: Record<string, Direction> = {
 
 const loaded = new Map<string, HTMLImageElement>();
 let loading: Promise<void> | null = null;
-const SPRITE = /^(oak|autumn|fir|boreal|jungle|palm|scrub|swamp|hill|knoll[a-zA-Z]+|mountain|mesa)-\d+$/;
+const SPRITE = /^(oak|autumn|fir|boreal|jungle|palm|scrub|swamp|hill|knoll[a-zA-Z]+|peak[a-zA-Z]+|mountain|mesa)-\d+$/;
 /** Resolves once the sprites are loaded, at once when the painted Top-down view is not on. The map waits for it. */
 export function spritesReady(): Promise<void> {
   if (currentView() !== 'topdown' || !paintedGround()) return Promise.resolve();
@@ -179,7 +179,7 @@ export const topdownSprites: TileArtLayer = {
     const code = codeAt(x, y);
     const ground = code ? GROUNDS[code.charCodeAt(0) - 97] : null;
     // A hill is painted out of its own ground where there is such a painting (`knoll`), and so needs no tinting.
-    const knolls = kind === 'hills' ? files([`knoll${ground}`]) : [];
+    const knolls = species ? [] : files([`${kind === 'hills' ? 'knoll' : 'peak'}${ground}`]);
     const list = species
       ? files(species)
       : knolls.length > 0
@@ -239,7 +239,7 @@ export const topdownSprites: TileArtLayer = {
       if (kind === 'hills' ? clear < 0.08 : soft < need[0] + (need[1] - need[0]) * rnd(gx, gy, salt + 40)) continue;
       const name = list[Math.floor(rnd(gx, gy, salt + 60) * list.length)];
       let size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(gx, gy, salt + 80) * SIZES)) / (SIZES - 1);
-      if (own) size = rnd(gx, gy, salt + 80) < 0.5 ? 1.05 : 0.9;
+      if (own) size = (kind === 'hills' ? 1 : 0.85) * (rnd(gx, gy, salt + 80) < 0.5 ? 1.05 : 0.9);
       if (kind === 'hills' && spots.length > 1) size *= 0.75;
       if (!species) {
         // A hill or a peak stays on the tiles of its kind: it is as big as fits, and left out if that is too small.
@@ -252,7 +252,7 @@ export const topdownSprites: TileArtLayer = {
           (2 * (y + 1 - fy + like(0, 1) + over) * T) / (img.height * (1 - foot)),
         );
         size = Math.min(size, Math.floor(fit * 10) / 10);
-        if (size < (kind === 'hills' ? 0.5 : sizes[0])) continue;
+        if (size < (kind === 'hills' ? 0.5 : own ? 0.6 : sizes[0])) continue;
       }
       const pic = picture(
         name,

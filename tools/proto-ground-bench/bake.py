@@ -71,23 +71,24 @@ for folder, stems, scale in (('trees', ['oak', 'autumn', 'fir', 'boreal', 'jungl
             im = Image.open(f).convert('RGBA')
             im = im.resize((max(2, round(im.width * scale * 2)), max(2, round(im.height * scale * 2))), Image.LANCZOS)
             im.save(OUT / f'{f.stem}.webp', quality=90, method=6)
-# Hills painted onto a ground's own texture (art/sheet-hills-<ground>.png: the texture at four times its size with 12
-# hills raised out of it, in 4 columns and 3 rows): each hill with the ground round it, fading out to nothing, in the
-# ground's own colours.
-for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')):
+# Hills and peaks painted onto a ground's own texture (art/sheet-hills-<ground>.png: the texture at four times its
+# size with 12 hills raised out of it, in 4 columns and 3 rows; sheet-peaks-<ground>.png: 6 mountains, 3 by 2): each
+# with the ground round it, fading out to nothing, in the ground's own colours.
+for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / 'art').glob('sheet-peaks-*.png')):
     ground = sheet.stem.split('-')[-1]
+    cols, rows, stem, solid = (4, 3, 'knoll', .5) if 'hills' in sheet.stem else (3, 2, 'peak', .62)
     p = np.asarray(Image.open(sheet).convert('RGB'), np.float32) / 255
     h, w = p.shape[:2]
     flat = np.concatenate([p[int(h * f):int(h * f) + h // 16].reshape(-1, 3) for f in (.3, .6, .9)]).mean(0)
     own = (np.asarray(Image.open(OUT / f'tex-{ground}.webp').convert('RGB'), np.float32) / 255).mean((0, 1))
     p = np.clip(p * own / flat, 0, 1)
-    cw, ch = w // 4, h // 3
+    cw, ch = w // cols, h // rows
     # Where each hill is: the middle of what is darker or lighter than the flat ground in its cell.
     grey = p.mean(2)
     rough = np.abs(np.asarray(Image.fromarray((grey * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(12)), np.float32) / 255 - grey.mean())
     yy, xx = np.mgrid[0:ch, 0:cw]
-    for n in range(12):
-        x0, y0 = (n % 4) * cw, (n // 4) * ch
+    for n in range(cols * rows):
+        x0, y0 = (n % cols) * cw, (n // cols) * ch
         m = rough[y0:y0 + ch, x0:x0 + cw] ** 2
         cx, cy = int(x0 + (m * xx).sum() / m.sum()), int(y0 + (m * yy).sum() / m.sum())
         rx, ry = int(cw * .5), int(ch * .5)
@@ -95,10 +96,10 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')):
         cut = np.asarray(Image.fromarray((p * 255 + .5).astype(np.uint8)).crop(box), np.float32) / 255
         v, u = np.mgrid[0:2 * ry, 0:2 * rx]
         r = np.hypot((u - rx) / rx, (v - ry) / ry)
-        alpha = 1 - np.clip((r - .62) / .36, 0, 1)
+        alpha = 1 - np.clip((r - solid) / .3, 0, 1)
         alpha = alpha * alpha * (3 - 2 * alpha)
         im = Image.fromarray((np.dstack([cut, alpha]) * 255 + .5).astype(np.uint8), 'RGBA')
-        im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f'knoll{ground}-{n}.webp', quality=92, method=6)
+        im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f'{stem}{ground}-{n}.webp', quality=92, method=6)
 # The rivers' water (art/river-strips.png: straight stretches of river): the calm stretch over the deep one, each a
 # quarter of the painting's size, 20 pixels of water across, its two ends meeting without a seam, its colour a little
 # duller and darker than the sea (render_edges.py).
