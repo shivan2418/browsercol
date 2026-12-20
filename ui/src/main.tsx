@@ -119,6 +119,7 @@ import type { AudioManifest } from './resources';
 import { soundPlayer } from './sound';
 import { StartScreen, type StartSetup } from './start-screen';
 import { TitleScreen } from './title-screen';
+import { groundNameAt } from './topdown-terrain';
 import { MAPS, presetJson, shapedFor, startOptions } from './start';
 import { nationName } from './fsg';
 import {
@@ -1247,7 +1248,14 @@ function renderSide() {
       <TooltipLayer />
       <Side
         {...side}
-        mapView={{ kind: currentView(), set: setMapView, markers, setMarkers, at: view.hover ?? view.tapped }}
+        mapView={{
+          kind: currentView(),
+          set: setMapView,
+          markers,
+          setMarkers,
+          at: view.hover ?? view.tapped,
+          groundAt: groundNameAt,
+        }}
         debug={
           debug
             ? { at: cursor(view)?.at ?? null, note: debugNote, request: debugRequest, skipTurns: debugSkip, resetSave }

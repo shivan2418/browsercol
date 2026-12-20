@@ -131,6 +131,12 @@ export const codeAt = (x: number, y: number): string => {
   return rank(c) >= 0 ? c : '';
 };
 
+/** The ground a tile is painted on (a forest's, a hill's or a mountain's too), or '' for water and off the map. */
+export const groundNameAt = (x: number, y: number): string => {
+  const c = codeAt(x, y);
+  return c ? (GROUNDS[c.charCodeAt(0) - 97] ?? '') : '';
+};
+
 /** Whether a tile is water on the map groundCodes was last called for. Off the map is not. */
 export const waterAt = (x: number, y: number): boolean =>
   !!latest && x >= 0 && y >= 0 && x < latest.w && y < latest.h && 'osl'.includes(latest.codes[y * latest.w + x]);

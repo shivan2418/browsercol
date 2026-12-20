@@ -274,7 +274,8 @@ export const topdownSprites: TileArtLayer = {
     const single = kind === 'mountains' && own;
     if (single) spots.push([x + 0.5 + (rnd(x, y, 51) * 2 - 1) * 0.1, y + 0.8 + (rnd(x, y, 52) * 2 - 1) * 0.04, x, y]);
     else if (kind === 'hills') {
-      const two = rnd(x, y, 31) < 0.45;
+      // A painted hill is one to a tile: two small ones read as dents.
+      const two = !own && rnd(x, y, 31) < 0.45;
       const at = two
         ? [
             [own ? 0.36 : 0.3, own ? 0.36 : 0.42],
