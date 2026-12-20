@@ -46,8 +46,8 @@ export interface SideProps {
     setMarkers: (on: boolean) => void;
     /** The tile under the pointer (on touch, last tapped): its x,y is shown, to name a tile by. */
     at?: readonly [number, number] | null;
-    /** The ground the Top-down view paints a tile on, '' where it paints none. */
-    groundAt?: (x: number, y: number) => string;
+    /** The tile in words, a line or two: what it is and on which ground, and what the Top-down view drew on it. */
+    describe?: (x: number, y: number) => string[];
   };
   /** The debug menu, in debug mode (`?debug`) only: with none, it is not drawn. */
   debug?: DebugMenuProps;
@@ -161,11 +161,14 @@ export function Side({
             <>
               {' '}
               Tile <b id="tile-at">{mapView.at.join(',')}</b>
-              {mapView.groundAt?.(mapView.at[0], mapView.at[1]) && (
-                <>
-                  {' '}
-                  on <b id="tile-ground">{mapView.groundAt(mapView.at[0], mapView.at[1])}</b>
-                </>
+              {mapView.describe?.(mapView.at[0], mapView.at[1]).map(
+                (line, n) =>
+                  line && (
+                    <span key={n} id={n ? 'tile-art' : 'tile-ground'}>
+                      {n ? <br /> : ' '}
+                      {line}
+                    </span>
+                  ),
               )}
             </>
           )}

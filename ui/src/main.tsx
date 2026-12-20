@@ -119,6 +119,7 @@ import type { AudioManifest } from './resources';
 import { soundPlayer } from './sound';
 import { StartScreen, type StartSetup } from './start-screen';
 import { TitleScreen } from './title-screen';
+import { spritesAt } from './topdown-sprites';
 import { groundNameAt } from './topdown-terrain';
 import { MAPS, presetJson, shapedFor, startOptions } from './start';
 import { nationName } from './fsg';
@@ -1254,7 +1255,14 @@ function renderSide() {
           markers,
           setMarkers,
           at: view.hover ?? view.tapped,
-          groundAt: groundNameAt,
+          describe: (x, y) => {
+            const ground = groundNameAt(x, y);
+            const name = panel(view).tile?.name ?? 'unexplored';
+            return [
+              ground && ground.toLowerCase() !== name.toLowerCase() ? `${name} on ${ground}` : name,
+              spritesAt(x, y),
+            ];
+          },
         }}
         debug={
           debug

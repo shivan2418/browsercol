@@ -118,14 +118,25 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
     grey = p.mean(2)
     rough = np.abs(np.asarray(Image.fromarray((grey * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(12)), np.float32) / 255 - grey.mean())
     yy, xx = np.mgrid[0:ch, 0:cw]
+    padded = np.pad(p, ((ch // 2, ch // 2), (cw // 2, cw // 2), (0, 0)), mode='reflect')
+    matte = np.asarray(Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L')) if stem == 'peak' else None
     for n in range(cols * rows):
         x0, y0 = (n % cols) * cw, (n // cols) * ch
-        m = rough[y0:y0 + ch, x0:x0 + cw] ** 2
-        cx, cy = int(x0 + (m * xx).sum() / m.sum()), int(y0 + (m * yy).sum() / m.sum())
         rx, ry = int(cw * .5), int(ch * .5)
-        cx, cy = min(max(cx, rx), w - rx), min(max(cy, ry), h - ry)
+        if matte is not None:
+            # A peak is in the middle of its picture from side to side, its foot at a set height: the game stands it
+            # by that. Where it is comes from its outline.
+            on = matte[y0:y0 + ch, x0:x0 + cw] > 28
+            xs, ys = np.nonzero(on.sum(0) > 4)[0], np.nonzero(on.sum(1) > 4)[0]
+            cx, cy = x0 + int((xs[0] + xs[-1]) / 2), y0 + int(ys[-1] - .48 * ry)
+        else:
+            # A hill is in the middle of its picture: the middle of what stands out most from the flat ground.
+            m = rough[y0:y0 + ch, x0:x0 + cw]
+            m = np.clip(m - .4 * m.max(), 0, None)
+            cx, cy = int(x0 + (m * xx).sum() / m.sum()), int(y0 + (m * yy).sum() / m.sum())
+        # The box may reach over the sheet's edge, where the ground is carried on, mirrored.
         box = (cx - rx, cy - ry, cx + rx, cy + ry)
-        cut = np.asarray(Image.fromarray((p * 255 + .5).astype(np.uint8)).crop(box), np.float32) / 255
+        cut = padded[cy:cy + 2 * ry, cx:cx + 2 * rx]
         v, u = np.mgrid[0:2 * ry, 0:2 * rx]
         if stem == 'knoll':
             # A hill's patch of ground is no wider than the hill, and lower than it is wide, so that it stays inside

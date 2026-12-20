@@ -67,6 +67,16 @@ console.log(
     .locator('#tile-at')
     .textContent()
     .catch(() => null),
+  '|',
+  await page
+    .locator('#tile-ground')
+    .textContent({ timeout: 1000 })
+    .catch(() => null),
+  '|',
+  await page
+    .locator('#tile-art')
+    .textContent({ timeout: 1000 })
+    .catch(() => null),
 );
 console.log('tree sprites placed:', await page.evaluate(() => (globalThis as { __tdTrees?: number }).__tdTrees));
 // --find hg: where tiles of the first ground code have a tile of the second beside them.

@@ -186,6 +186,10 @@ function label(lines: string[], colour: string): HTMLCanvasElement {
 }
 const listed = new Set<string>();
 
+/** What was last drawn on each tile, in words, for the side panel to say of the tile under the pointer. */
+const drawn = new Map<string, string>();
+export const spritesAt = (x: number, y: number): string => drawn.get(`${x},${y}`) ?? '';
+
 /**
  * The middle of a forest tile is one picture of trees (its core), the same whatever is beside the tile: a forest tile
  * always reads as forest, and it is one sprite where it was twenty. Only the loose trees round the core are placed one
@@ -272,7 +276,7 @@ export const topdownSprites: TileArtLayer = {
     const spots: [number, number, number, number][] = [];
     // A painted mountain is one to a tile, in the tile's middle: a range is a row of different mountains.
     const single = kind === 'mountains' && own;
-    if (single) spots.push([x + 0.5 + (rnd(x, y, 51) * 2 - 1) * 0.1, y + 0.8 + (rnd(x, y, 52) * 2 - 1) * 0.04, x, y]);
+    if (single) spots.push([x + 0.5 + (rnd(x, y, 51) * 2 - 1) * 0.03, y + 0.8 + (rnd(x, y, 52) * 2 - 1) * 0.03, x, y]);
     else if (kind === 'hills') {
       // A painted hill is one to a tile: two small ones read as dents.
       const two = !own && rnd(x, y, 31) < 0.45;
@@ -306,6 +310,12 @@ export const topdownSprites: TileArtLayer = {
       cored = true;
       for (let v = CORE[1] - 0.2; v <= CORE[3] && cored; v += 0.1)
         for (let u = CORE[0]; u <= CORE[2]; u += 0.1) if (riverDistance(x + u, y + v) < 0.12) cored = false;
+    }
+    const used: string[] = [];
+    let coreNote = '';
+    if (cored) {
+      const variant = (2 * x + 3 * y + Math.floor(rnd(x >> 3, y >> 3, 54) * CORES)) % CORES;
+      coreNote = `core ${variant}${rnd(x, y, 55) < 0.5 ? ' flipped' : ''} + `;
     }
     if (cored)
       found.push({
@@ -386,6 +396,7 @@ export const topdownSprites: TileArtLayer = {
       for (const ax of [fx - half, fx, fx + half])
         for (const ay of [fy - up, fy, fy + below]) if (waterAt(Math.floor(ax), Math.floor(ay))) wet = true;
       if (wet) continue;
+      used.push(name);
       found.push({
         fy,
         p: {
@@ -396,6 +407,14 @@ export const topdownSprites: TileArtLayer = {
       });
     }
     const placed = found.sort((a, b) => a.fy - b.fy).map((f) => f.p);
+    drawn.set(
+      `${x},${y}`,
+      species
+        ? `${coreNote}${used.length} loose trees (${[...new Set(used.map((n) => n.replace(/-\d+$/, '')))].join(', ') || 'none'})`
+        : used.length
+          ? `picture ${used.join(', ')}`
+          : `no ${kind === 'hills' ? 'hill' : 'mountain'} fits`,
+    );
     if (species)
       (globalThis as { __tdTrees?: number }).__tdTrees =
         ((globalThis as { __tdTrees?: number }).__tdTrees ?? 0) + placed.length;
