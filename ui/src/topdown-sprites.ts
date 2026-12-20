@@ -72,7 +72,6 @@ export function spritesReady(): Promise<void> {
   loading ??= Promise.all(
     artNames()
       .filter((n) => SPRITE.test(n))
-      .concat('tex-rock')
       .map((n) => image(n).then((img) => void loaded.set(n, img))),
   ).then(
     () => undefined,
@@ -268,8 +267,8 @@ export const topdownSprites: TileArtLayer = {
         ? knolls
         : files([kind === 'mountains' && ground === 'desert' ? 'mesa' : kind.slice(0, -1)]);
     if (list.length === 0) return null;
-    // Where a ground has broad mountains (its third sheet, from 12 on) they are the ones used: a mountain is a wide,
-    // low block that fills its tile, and not a tall peak with room round it. `?tdpeaks=pointed` shows the others.
+    // Where a ground has broad mountains (its third sheet, from 12 on) they are the ones used: a mountain is a
+    // block of summits about as wide and as high as its tile, and not one thin peak with room round it. `?tdpeaks=pointed` shows the others.
     const broad = kind === 'mountains' ? knolls.filter((n) => Number(n.slice(n.lastIndexOf('-') + 1)) >= 12) : [];
     const wide = broad.length > 0 && PEAKS !== 'pointed';
     if (kind === 'mountains' && knolls.length > 0) list = wide ? broad : knolls.filter((n) => !broad.includes(n));
@@ -284,12 +283,8 @@ export const topdownSprites: TileArtLayer = {
     // A painted mountain is one to a tile, in the tile's middle: a range is a row of different mountains.
     const single = kind === 'mountains' && own;
     if (single) {
-      // A broad mountain is half as high as it is wide, so a tile has two, one behind the other and a little to
-      // one side: together they fill the tile, and a group of tiles is one mass of rock.
-      const lean = rnd(x, y, 56) < 0.5 ? -0.1 : 0.1;
-      if (wide) spots.push([x + 0.5 + lean, y + 0.52, x + 0.5, y]);
       spots.push([
-        x + 0.5 - (wide ? lean * 0.6 : 0) + (rnd(x, y, 51) * 2 - 1) * 0.03,
+        x + 0.5 + (rnd(x, y, 51) * 2 - 1) * 0.03,
         y + (wide ? 0.92 : 0.8) + (rnd(x, y, 52) * 2 - 1) * 0.03,
         x,
         y,
@@ -327,23 +322,6 @@ export const topdownSprites: TileArtLayer = {
       cored = true;
       for (let v = CORE[1] - 0.2; v <= CORE[3] && cored; v += 0.1)
         for (let u = CORE[0]; u <= CORE[2]; u += 0.1) if (riverDistance(x + u, y + v) < 0.12) cored = false;
-    }
-    if (kind === 'mountains' && own && ground !== 'desert') {
-      let sides = 0;
-      [
-        [0, -1],
-        [1, -1],
-        [1, 0],
-        [1, 1],
-        [0, 1],
-        [-1, 1],
-        [-1, 0],
-        [-1, -1],
-      ].forEach(([dx, dy], n) => {
-        sides |= like(dx, dy) << n;
-      });
-      const pic = rock(x, y, sides);
-      if (pic) found.push({ fy: y - 1, p: { pic, x: origin[0], y: origin[1] } });
     }
     const used: string[] = [];
     let coreNote = '';
@@ -389,7 +367,7 @@ export const topdownSprites: TileArtLayer = {
       // No two mountains side by side are the same picture: the pictures run in step along rows, columns and
       // diagonals, from a start of each stretch of country's own.
       const name = single
-        ? list[(2 * x + 3 * y + (gx > x ? 3 : 0) + Math.floor(rnd(x >> 3, y >> 3, 53) * list.length)) % list.length]
+        ? list[(2 * x + 3 * y + Math.floor(rnd(x >> 3, y >> 3, 53) * list.length)) % list.length]
         : list[Math.floor(rnd(gx, gy, salt + 60) * list.length)];
       let size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(gx, gy, salt + 80) * SIZES)) / (SIZES - 1);
       if (own)
@@ -399,9 +377,7 @@ export const topdownSprites: TileArtLayer = {
               ? 1.05
               : 0.9
             : wide
-              ? gx > x
-                ? 0.75
-                : 0.9
+              ? 0.85
               : 0.62 + 0.05 * Math.floor(rnd(gx, gy, salt + 80) * 3);
       if (kind === 'hills' && spots.length > 1) size *= 0.75;
       if (!species) {
@@ -410,9 +386,9 @@ export const topdownSprites: TileArtLayer = {
         const over = kind === 'hills' ? OVER : wide ? 1.3 * OVER : 1.6 * OVER;
         const side = Math.min(fx - x + like(-1, 0), x + 1 - fx + like(1, 0)) + over;
         const fit = Math.min(
-          (4 * side * T) / (img.width * (wide ? 0.82 : own ? 0.7 : 1)),
+          (4 * side * T) / (img.width * (wide ? 0.84 : own ? 0.7 : 1)),
           (2 * (fy - y + like(0, -1) + over) * T) /
-            (img.height * (own ? (kind === 'hills' ? 0.25 : wide ? 0.36 : 0.53) : foot)),
+            (img.height * (own ? (kind === 'hills' ? 0.25 : wide ? 0.68 : 0.53) : foot)),
           (2 * (y + 1 - fy + like(0, 1) + over) * T) /
             (img.height * (own ? (kind === 'hills' ? 0.25 : 0.12) : 1 - foot)),
         );
@@ -480,46 +456,6 @@ export const topdownSprites: TileArtLayer = {
 };
 
 if (paintedGround()) registerTileArt(topdownSprites);
-
-/**
- * The bare rock a mountain tile lies on, so that the tile reads as high ground whatever stands on it: the rock
- * texture as it lies on the map, fading out raggedly toward each side whose tile is no mountain. `sides` has a bit
- * for each of the eight neighbours that is a mountain, north first, clockwise.
- */
-const rocks = new Map<string, HTMLCanvasElement>();
-function rock(x: number, y: number, sides: number): HTMLCanvasElement | null {
-  const tex = loaded.get('tex-rock');
-  if (!tex) return null;
-  const tiles = tex.width / T;
-  const key = `${x % tiles},${y % tiles},${sides}`;
-  let c = rocks.get(key);
-  if (c) return c;
-  c = Object.assign(document.createElement('canvas'), { width: T, height: T });
-  const g = c.getContext('2d', { willReadFrequently: true })!;
-  g.drawImage(tex, -(x % tiles) * T, -(y % tiles) * T);
-  const data = g.getImageData(0, 0, T, T);
-  const has = (n: number) => (sides >> n) & 1;
-  for (let py = 0; py < T; py++)
-    for (let px = 0; px < T; px++) {
-      // How far in from the nearest side, or corner, beyond which there is no mountain.
-      let d = T;
-      if (!has(0)) d = Math.min(d, py);
-      if (!has(2)) d = Math.min(d, T - 1 - px);
-      if (!has(4)) d = Math.min(d, T - 1 - py);
-      if (!has(6)) d = Math.min(d, px);
-      if (!has(1)) d = Math.min(d, Math.hypot(T - 1 - px, py));
-      if (!has(3)) d = Math.min(d, Math.hypot(T - 1 - px, T - 1 - py));
-      if (!has(5)) d = Math.min(d, Math.hypot(px, T - 1 - py));
-      if (!has(7)) d = Math.min(d, Math.hypot(px, py));
-      // The same noise on both sides of a tile's edge (it repeats with the texture), so the rock has no seam.
-      const [wx, wy] = [(x % tiles) + px / T, (y % tiles) + py / T];
-      const ragged = noise(wx * 5, wy * 5, 91) * 9 + noise(wx * 1.7, wy * 1.7, 92) * 5;
-      data.data[(py * T + px) * 4 + 3] = 235 * smooth(5, 17, d + ragged);
-    }
-  g.putImageData(data, 0, 0);
-  rocks.set(key, c);
-  return c;
-}
 
 /** With `?tdxy` in the address every tile, water too, says its x,y, so that a tile in a screenshot can be named. */
 if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('tdxy')) {

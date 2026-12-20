@@ -82,8 +82,6 @@ for name in GROUNDS + WATER:
     own = HERE / 'art' / f'tex-{name}.png'
     t = Image.open(own if own.exists() else LAY / f'{name}.png').convert('RGB').resize((TILES * T, TILES * T), Image.LANCZOS)
     save(tint(name, np.asarray(t, np.float32) / 255), None, f'tex-{name}.webp')
-# The bare rock a mountain tile lies on (topdown-sprites.ts lays it under the mountain).
-save(np.asarray(Image.open(HERE / 'art' / 'tex-rock.png').convert('RGB').resize((TILES * T, TILES * T), Image.LANCZOS), np.float32) / 255, None, 'tex-rock.webp')
 # Water by the shore, and in a lake: the lake texture as clear shallow water, and as fresh water, greener and duller.
 lake = np.asarray(Image.open(OUT / 'tex-lake.webp').convert('RGB'), np.float32) / 255
 save(lake * np.array([.72, 1.02, 1.06], np.float32), None, 'tex-shallows.webp')
