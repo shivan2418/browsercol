@@ -18,7 +18,9 @@ const browser = await launchBrowser(browserNames()[0]);
 const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 page.on('pageerror', (e) => console.log('page error:', e.message));
 // The game starts in the Isometric view at full speed; only the switch to Top-down, which is what is timed, is slowed.
-await page.goto(`${server.url}?skipstart&preset=${arg('preset', 'pan-large')}`);
+await page.goto(
+  `${server.url}?skipstart&preset=${arg('preset', 'pan-large')}${process.argv.includes('--grid') ? '&tdgrid' : ''}`,
+);
 await waitForResult(page, 900000);
 await new Promise((ok) => setTimeout(ok, 3000));
 if (slow > 1) {

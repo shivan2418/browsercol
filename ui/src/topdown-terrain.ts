@@ -256,6 +256,14 @@ let pool: GroundWorkers | null = null;
 const workers = () => (pool ??= groundWorkers(pixels));
 
 /** The picture a painted tile's name stands for, T by T. */
+/** With `?tdgrid` in the address, each tile's top and left edges are drawn, to see what spills over a tile. */
+const GRID = typeof location !== 'undefined' && new URLSearchParams(location.search).has('tdgrid');
+const grid = (g: CanvasRenderingContext2D) => {
+  if (!GRID) return;
+  g.fillStyle = 'rgba(255,255,255,0.75)';
+  g.fillRect(0, 0, T, 1);
+  g.fillRect(0, 0, 1, T);
+};
 export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
   const tile = parseTile(name);
   const canvas = Object.assign(document.createElement('canvas'), { width: T, height: T });
@@ -268,11 +276,13 @@ export async function drawPainted(name: string): Promise<HTMLCanvasElement> {
     g.drawImage(texture, (((tile.x * T) % S) + S) % S, (((tile.y * T) % S) + S) % S, T, T, 0, 0, T, T);
     if (rank(tile.own) >= 0) shadeOver(g, tile.shade);
     cost(began, true);
+    grid(g);
     return canvas;
   }
   const began = performance.now();
   const data = await workers().draw(name, tile.files);
   g.putImageData(new ImageData(data as Uint8ClampedArray<ArrayBuffer>, T, T), 0, 0);
   cost(began);
+  grid(g);
   return canvas;
 }

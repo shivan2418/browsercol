@@ -194,7 +194,7 @@ export const topdownSprites: TileArtLayer = {
     const spots: [number, number, number, number][] = [];
     // A painted mountain is one to a tile, in the tile's middle: a range is a row of different mountains.
     const single = kind === 'mountains' && own;
-    if (single) spots.push([x + 0.5 + (rnd(x, y, 51) * 2 - 1) * 0.1, y + 0.66 + (rnd(x, y, 52) * 2 - 1) * 0.07, x, y]);
+    if (single) spots.push([x + 0.5 + (rnd(x, y, 51) * 2 - 1) * 0.1, y + 0.8 + (rnd(x, y, 52) * 2 - 1) * 0.04, x, y]);
     else if (kind === 'hills') {
       const two = rnd(x, y, 31) < 0.45;
       const at = two
@@ -253,7 +253,7 @@ export const topdownSprites: TileArtLayer = {
             ? rnd(gx, gy, salt + 80) < 0.5
               ? 1.05
               : 0.9
-            : 0.8 + 0.1 * Math.floor(rnd(gx, gy, salt + 80) * 3);
+            : 0.62 + 0.05 * Math.floor(rnd(gx, gy, salt + 80) * 3);
       if (kind === 'hills' && spots.length > 1) size *= 0.75;
       if (!species) {
         // A hill or a peak stays on the tiles of its kind: it is as big as fits, and left out if that is too small.
@@ -262,11 +262,11 @@ export const topdownSprites: TileArtLayer = {
         const side = Math.min(fx - x + like(-1, 0), x + 1 - fx + like(1, 0)) + over;
         const fit = Math.min(
           (4 * side * T) / (img.width * (own ? 0.7 : 1)),
-          (2 * (fy - y + like(0, -1) + over) * T) / (img.height * (own ? 0.4 : foot)),
+          (2 * (fy - y + like(0, -1) + over) * T) / (img.height * (own ? (kind === 'hills' ? 0.4 : 0.53) : foot)),
           (2 * (y + 1 - fy + like(0, 1) + over) * T) / (img.height * (1 - foot)),
         );
         size = Math.min(size, Math.floor(fit * 10) / 10);
-        if (size < (kind === 'hills' ? 0.5 : own ? 0.6 : sizes[0])) continue;
+        if (size < (kind === 'hills' || own ? 0.5 : sizes[0])) continue;
       }
       const pic = picture(
         name,
