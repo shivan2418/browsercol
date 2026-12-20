@@ -27,19 +27,21 @@ if (slow > 1) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow });
 }
-await page.selectOption('#map-view', 'topdown');
+// --iso: stay in the Isometric view, FreeCol's own art, to shoot the same place for comparison.
+const iso = process.argv.includes('--iso');
+if (!iso) await page.selectOption('#map-view', 'topdown');
 const stats = () =>
   page.evaluate(
     () => (window as unknown as { __td?: { tiles: number; plain: number; from: number; to: number } }).__td,
   );
 let last = -1;
-for (let quiet = 0; quiet < 4;) {
+for (let quiet = iso ? 4 : 0; quiet < 4;) {
   await new Promise((ok) => setTimeout(ok, 500));
   const s = await stats();
   quiet = s && s.tiles === last ? quiet + 1 : 0;
   last = s?.tiles ?? -1;
 }
-const end = (await stats())!;
+const end = (await stats()) ?? { tiles: 0, plain: 0, from: 0, to: 0 };
 console.log(
   `cpu x${slow}: ${end.tiles} tiles, ${end.plain} of them plain, drawn in ${((end.to - end.from) / 1000).toFixed(1)} s`,
 );
@@ -50,7 +52,7 @@ if (at.length === 2) {
   );
   await new Promise((ok) => setTimeout(ok, 1500));
 }
-if (at.length === 2)
+if (at.length === 2 && !iso)
   console.log(
     await page.evaluate(([x, y]) => {
       const c = (globalThis as unknown as { __tdCodes: { w: number; codes: string } }).__tdCodes;
