@@ -195,6 +195,11 @@ export const topdownSprites: TileArtLayer = {
     if (!species && kind !== 'hills' && kind !== 'mountains') {
       const c = LABEL ? codeAt(tile.x, tile.y) : null;
       const g = c ? GROUNDS[c.charCodeAt(0) - 97] : null;
+      if (g && !listed.has(`${tile.x},${tile.y}`)) {
+        listed.add(`${tile.x},${tile.y}`);
+        const w = window as unknown as { __tdRelief?: unknown[] };
+        (w.__tdRelief ??= []).push({ x: tile.x, y: tile.y, kind: 'open', ground: g, own: true });
+      }
       return g ? [{ pic: label([g], '#fff'), x: origin[0], y: origin[1] + T - 14 }] : null;
     }
     const { step, jitter, sizes, need } = SCATTER[kind] ?? TREES;

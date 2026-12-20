@@ -68,7 +68,9 @@ if (process.argv.includes('--tour')) {
     const key = `${r.kind}-${r.ground}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
+  const only = arg('only', '');
   for (const [key, list] of groups) {
+    if (only && !only.split(',').includes(key)) continue;
     // The one with the most of its kind near it.
     const near = (a: Relief) => list.filter((b) => Math.abs(a.x - b.x) <= 2 && Math.abs(a.y - b.y) <= 2).length;
     const inner = list.filter((r) => r.x > 12 && r.y > 8 && r.x < 188 && r.y < 112);
