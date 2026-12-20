@@ -92,12 +92,43 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
         m = rough[y0:y0 + ch, x0:x0 + cw] ** 2
         cx, cy = int(x0 + (m * xx).sum() / m.sum()), int(y0 + (m * yy).sum() / m.sum())
         rx, ry = int(cw * .5), int(ch * .5)
+        cx, cy = min(max(cx, rx), w - rx), min(max(cy, ry), h - ry)
         box = (cx - rx, cy - ry, cx + rx, cy + ry)
         cut = np.asarray(Image.fromarray((p * 255 + .5).astype(np.uint8)).crop(box), np.float32) / 255
         v, u = np.mgrid[0:2 * ry, 0:2 * rx]
         r = np.hypot((u - rx) / rx, (v - ry) / ry)
         alpha = 1 - np.clip((r - solid) / .3, 0, 1)
         alpha = alpha * alpha * (3 - 2 * alpha)
+        # A peak brings no patch of its own ground with it: only its rock and snow, which are greyer than the ground,
+        # its shaded side, which is darker, and a narrow fringe round them are kept. A hill is all ground, and keeps
+        # the round patch.
+        soft = np.asarray(Image.fromarray((cut * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(4)), np.float32) / 255
+        grey = lambda c: 1 - c.min(-1) / np.maximum(c.max(-1), 1e-3)
+        unlike = (grey(soft) < .62 * grey(own)) | (soft.mean(2) < .72 * own.mean())
+        if stem != 'peak':
+            unlike[:] = True
+        # Its biggest piece, found on a quarter-size copy.
+        small = np.asarray(Image.fromarray((unlike * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(33)).filter(ImageFilter.MinFilter(21)))[::4, ::4] > 0
+        lab = np.zeros(small.shape, np.int32)
+        best, count = 0, 0
+        for sy, sx in zip(*np.nonzero(small)):
+            if lab[sy, sx]:
+                continue
+            count += 1
+            stack, size = [(sy, sx)], 0
+            lab[sy, sx] = count
+            while stack:
+                y_, x_ = stack.pop()
+                size += 1
+                for ny, nx in ((y_ + 1, x_), (y_ - 1, x_), (y_, x_ + 1), (y_, x_ - 1)):
+                    if 0 <= ny < lab.shape[0] and 0 <= nx < lab.shape[1] and small[ny, nx] and not lab[ny, nx]:
+                        lab[ny, nx] = count
+                        stack.append((ny, nx))
+            if size > best:
+                best, piece = size, count
+        body = Image.fromarray(((lab == piece) * 255).astype(np.uint8)).resize((2 * rx, 2 * ry), Image.BILINEAR)
+        body = body.filter(ImageFilter.GaussianBlur(10))
+        alpha = np.minimum(alpha, np.clip(np.asarray(body, np.float32) / 255 * 1.6 - .1, 0, 1))
         im = Image.fromarray((np.dstack([cut, alpha]) * 255 + .5).astype(np.uint8), 'RGBA')
         im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f'{stem}{ground}-{n}.webp', quality=92, method=6)
 # The rivers' water (art/river-strips.png: straight stretches of river): the calm stretch over the deep one, each a
