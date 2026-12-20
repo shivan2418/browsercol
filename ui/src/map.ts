@@ -856,7 +856,9 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   const baseAtlas = atlas ? new Atlas(1024) : null;
   /** A picture of a shape on a tile, drawn once, for the tilemap's atlas: the fog's diamond, a road. */
   const shapes = new Map<string, HTMLCanvasElement>();
-  const shape = (key: string, draw: (g: CanvasRenderingContext2D) => void) => {
+  const shape = (name: string, draw: (g: CanvasRenderingContext2D) => void) => {
+    // A shape is drawn for the tile of the Map view it is asked in: one drawn for the other view is not used.
+    const key = `${projection.tile.w}x${projection.tile.h}:${name}`;
     let c = shapes.get(key);
     if (!c) {
       c = Object.assign(document.createElement('canvas'), {
