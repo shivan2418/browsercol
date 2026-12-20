@@ -269,9 +269,9 @@ export const topdownSprites: TileArtLayer = {
     if (list.length === 0) return null;
     // Where a ground has broad mountains (its third sheet, from 12 on) they are the ones used: a mountain is a
     // block of summits about as wide and as high as its tile, and not one thin peak with room round it. `?tdpeaks=pointed` shows the others.
-    const broad = kind === 'mountains' ? knolls.filter((n) => Number(n.slice(n.lastIndexOf('-') + 1)) >= 12) : [];
+    const broad = knolls.filter((n) => Number(n.slice(n.lastIndexOf('-') + 1)) >= 12);
     const wide = broad.length > 0 && PEAKS !== 'pointed';
-    if (kind === 'mountains' && knolls.length > 0) list = wide ? broad : knolls.filter((n) => !broad.includes(n));
+    if (knolls.length > 0) list = wide ? broad : knolls.filter((n) => !broad.includes(n));
     const own = knolls.length > 0;
     // A painted hill is in the middle of its picture, so the picture is placed by its middle.
     const foot = own && kind === 'hills' ? 0.5 : (SCATTER[kind] ?? TREES).foot;
@@ -373,32 +373,37 @@ export const topdownSprites: TileArtLayer = {
       if (own)
         size =
           kind === 'hills'
-            ? rnd(gx, gy, salt + 80) < 0.5
-              ? 1.05
-              : 0.9
+            ? wide
+              ? 0.6
+              : rnd(gx, gy, salt + 80) < 0.5
+                ? 1.05
+                : 0.9
             : wide
-              ? 0.85
+              ? 0.65
               : 0.62 + 0.05 * Math.floor(rnd(gx, gy, salt + 80) * 3);
       if (kind === 'hills' && spots.length > 1) size *= 0.75;
       if (!species) {
         // A hill or a peak stays on the tiles of its kind: it is as big as fits, and left out if that is too small.
         const img = loaded.get(name)!;
-        const over = kind === 'hills' ? OVER : wide ? 1.3 * OVER : 1.6 * OVER;
+        // A block of mountains keeps to its tile strictly: only its soft foot may cross the edge.
+        const over = wide ? 0.03 : kind === 'hills' ? OVER : 1.6 * OVER;
         const side = Math.min(fx - x + like(-1, 0), x + 1 - fx + like(1, 0)) + over;
         const fit = Math.min(
           (4 * side * T) / (img.width * (wide ? 0.84 : own ? 0.7 : 1)),
           (2 * (fy - y + like(0, -1) + over) * T) /
             (img.height * (own ? (kind === 'hills' ? 0.25 : wide ? 0.68 : 0.53) : foot)),
           (2 * (y + 1 - fy + like(0, 1) + over) * T) /
-            (img.height * (own ? (kind === 'hills' ? 0.25 : 0.12) : 1 - foot)),
+            (img.height * (own ? (kind === 'hills' ? 0.25 : 0.04) : 1 - foot)),
         );
-        size = Math.min(size, Math.floor(fit * 10) / 10);
+        size = Math.min(size, wide ? Math.floor(fit * 20) / 20 : Math.floor(fit * 10) / 10);
         if (size < (kind === 'hills' || own ? 0.5 : sizes[0])) continue;
       }
       const pic = picture(
         name,
         size,
-        rnd(gx, gy, salt + 100) < 0.5,
+        // A painted hill or mountain is lit from the upper left: mirrored, its light would come from the other side,
+        // and a hill lit from the wrong side reads as a hollow.
+        !own && rnd(gx, gy, salt + 100) < 0.5,
         species ? null : ground,
         kind === 'hills' && !own,
         !species,

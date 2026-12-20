@@ -105,9 +105,12 @@ for folder, stems, scale in (('trees', ['oak', 'autumn', 'fir', 'boreal', 'jungl
 # Hills and peaks painted onto a ground's own texture (art/sheet-hills-<ground>.png: the texture at four times its
 # size with 12 hills raised out of it, in 4 columns and 3 rows; sheet-peaks-<ground>.png: 6 mountains, 3 by 2): each
 # with the ground round it, fading out to nothing, in the ground's own colours.
-for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / 'art').glob('sheet-peaks*-*.png')):
+for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 'art').glob('sheet-peaks*-*.png')):
     ground = sheet.stem.split('-')[-1]
-    cols, rows, stem, solid = (4, 3, 'knoll', .5) if 'hills' in sheet.stem else (3, 2, 'peak', .62)
+    # A second hill sheet (sheet-hills2-<ground>.png) is laid out and cut as the mountains are: 6 groups of hills, each
+    # cut along its own outline.
+    cutout = 'peaks' in sheet.stem or 'hills2' in sheet.stem
+    cols, rows, stem, solid = (4, 3, 'knoll', .5) if 'hills-' in sheet.stem else (3, 2, 'knoll' if 'hills' in sheet.stem else 'peak', .62)
     p = np.asarray(Image.open(sheet).convert('RGB'), np.float32) / 255
     h, w = p.shape[:2]
     flat = np.concatenate([p[int(h * f):int(h * f) + h // 16].reshape(-1, 3) for f in (.3, .6, .9)]).mean(0)
@@ -119,7 +122,7 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
     rough = np.abs(np.asarray(Image.fromarray((grey * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(12)), np.float32) / 255 - grey.mean())
     yy, xx = np.mgrid[0:ch, 0:cw]
     padded = np.pad(p, ((ch // 2, ch // 2), (cw // 2, cw // 2), (0, 0)), mode='reflect')
-    matte = np.asarray(Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L')) if stem == 'peak' else None
+    matte = np.asarray(Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L')) if cutout else None
     for n in range(cols * rows):
         x0, y0 = (n % cols) * cw, (n // cols) * ch
         rx, ry = int(cw * .5), int(ch * .5)
@@ -127,7 +130,8 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
             # A peak is in the middle of its picture from side to side, its foot at a set height: the game stands it
             # by that. Where it is comes from its outline.
             on = matte[y0:y0 + ch, x0:x0 + cw] > 28
-            xs, ys = np.nonzero(on.sum(0) > 4)[0], np.nonzero(on.sum(1) > 4)[0]
+            # Stray bits of outline away from the thing itself do not count: only columns and rows well filled do.
+            xs, ys = np.nonzero(on.sum(0) > .15 * on.sum(0).max())[0], np.nonzero(on.sum(1) > .15 * on.sum(1).max())[0]
             cx, cy = x0 + int((xs[0] + xs[-1]) / 2), y0 + int(ys[-1] - .48 * ry)
         else:
             # A hill is in the middle of its picture: the middle of what stands out most from the flat ground.
@@ -138,7 +142,7 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
         box = (cx - rx, cy - ry, cx + rx, cy + ry)
         cut = padded[cy:cy + 2 * ry, cx:cx + 2 * rx]
         v, u = np.mgrid[0:2 * ry, 0:2 * rx]
-        if stem == 'knoll':
+        if not cutout:
             # A hill's patch of ground is no wider than the hill, and lower than it is wide, so that it stays inside
             # the hill's own tile and does not show against a neighbour of another ground.
             r = np.hypot((u - rx) / (rx * .72), (v - ry) / (ry * .58))
@@ -150,7 +154,7 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
         # A peak brings no patch of its own ground with it: it is cut along its own outline, which a model that tells
         # a thing from its background has found (matte.py, art/matte-peaks-<ground>.png). A hill is all ground, and
         # keeps the round patch.
-        if stem == 'peak':
+        if cutout:
             unlike = np.asarray(Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L').crop(box)) > 28
         else:
             unlike = np.ones(cut.shape[:2], bool)
@@ -177,7 +181,7 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
         body = body.filter(ImageFilter.GaussianBlur(7))
         alpha = np.minimum(alpha, np.clip(np.asarray(body, np.float32) / 255 * 1.6 - .1, 0, 1))
         im = Image.fromarray((np.dstack([cut, alpha]) * 255 + .5).astype(np.uint8), 'RGBA')
-        im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f"{stem}{ground}-{n + (6 if 'peaks2' in sheet.stem else 12 if 'peaks3' in sheet.stem else 0)}.webp", quality=92, method=6)
+        im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f"{stem}{ground}-{n + (6 if 'peaks2' in sheet.stem else 12 if 'peaks3' in sheet.stem or 'hills2' in sheet.stem else 0)}.webp", quality=92, method=6)
 # The pictures the owner looked through and threw out (2026-12-20): hills that read as hollows, mountains that are wide
 # ridges and massifs and not one compact peak, and half the mesas.
 DISCARD = """knollprairie-2 knollprairie-3 knollprairie-4 knollprairie-5 knollprairie-6 knollprairie-8 knollprairie-9
