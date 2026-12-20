@@ -119,7 +119,7 @@ import type { AudioManifest } from './resources';
 import { soundPlayer } from './sound';
 import { StartScreen, type StartSetup } from './start-screen';
 import { TitleScreen } from './title-screen';
-import { presetJson, shapedFor, startOptions } from './start';
+import { MAPS, presetJson, shapedFor, startOptions } from './start';
 import { nationName } from './fsg';
 import {
   chooseOpenFile,
@@ -2230,8 +2230,13 @@ async function run() {
   await latest;
   // A save the player picked, not the autosave the page resumed by itself.
   if (loadId !== undefined && !resumed) await confirmLoad(loadId);
+  // `?map=america` with a preset starts the preset's game on a map the game comes with (for looking at the terrain).
+  const urlMap = MAPS.find((m) => m.id === params.get('map'));
   const { preset: chosen, importMap } = skipStart
-    ? { preset: '', importMap: undefined }
+    ? {
+        preset: '',
+        importMap: urlMap ? new Uint8Array(await (await fetch(urlMap.url)).arrayBuffer()) : undefined,
+      }
     : await chooseGame(data, language, missingNote);
   choice = chosen;
   const presetJson = preset ? await fetchPreset(preset) : chosen;
