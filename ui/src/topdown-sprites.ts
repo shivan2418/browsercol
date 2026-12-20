@@ -186,6 +186,49 @@ function label(lines: string[], colour: string): HTMLCanvasElement {
 }
 const listed = new Set<string>();
 
+/**
+ * The middle of a forest tile is one picture of trees (its core), the same whatever is beside the tile: a forest tile
+ * always reads as forest, and it is one sprite where it was twenty. Only the loose trees round the core are placed one
+ * by one, by what the tile borders. A tile with a river through its middle has no core: its trees stand clear of the
+ * water one by one. The forests that have a core so far; the others are scattered as before. `?tdcore=all` or
+ * `?tdcore=none` in the address gives every forest a core, or none.
+ */
+const CORE_ASK = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('tdcore') : null;
+const CORED = new Set(
+  CORE_ASK === 'none' ? [] : CORE_ASK === 'all' ? Object.keys(SPECIES) : ['coniferForest', 'mixedForest'],
+);
+/** The part of the tile the core's trees stand on: left, top, right, bottom, in tiles. */
+const CORE = [0.2, 0.25, 0.8, 0.84] as const;
+/** How many cores a forest has, and how far a core's picture reaches left and right of its tile, and above it. */
+const CORES = 6;
+const [CORE_SIDE, CORE_TOP] = [8, 28];
+const cores = new Map<string, HTMLCanvasElement>();
+function core(kind: string, list: string[], variant: number, flip: boolean): HTMLCanvasElement {
+  const key = `${kind}:${variant}:${flip}`;
+  let c = cores.get(key);
+  if (c) return c;
+  c = Object.assign(document.createElement('canvas'), { width: T + 2 * CORE_SIDE, height: T + CORE_TOP });
+  const g = c.getContext('2d')!;
+  if (flip) g.setTransform(-1, 0, 0, 1, c.width, 0);
+  const { step, jitter, sizes, foot } = SCATTER[kind] ?? TREES;
+  const salt = 200 + 7 * variant;
+  const trees: [number, number, number, number][] = [];
+  for (let j = 0; j * step < 1; j++)
+    for (let i = 0; i * step < 1; i++) {
+      const u = (i + 0.5 + (rnd(i, j, salt) * 2 - 1) * jitter) * step;
+      const v = (j + 0.5 + (rnd(i, j, salt + 1) * 2 - 1) * jitter) * step;
+      if (u >= CORE[0] && u < CORE[2] && v >= CORE[1] && v < CORE[3]) trees.push([u, v, i, j]);
+    }
+  for (const [u, v, i, j] of trees.sort((a, b) => a[1] - b[1])) {
+    const size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(i, j, salt + 2) * SIZES)) / (SIZES - 1);
+    const name = list[Math.floor(rnd(i, j, salt + 3) * list.length)];
+    const pic = picture(name, size, rnd(i, j, salt + 4) < 0.5, null, false, false, foot);
+    g.drawImage(pic, Math.round(CORE_SIDE + u * T - pic.width / 2), Math.round(CORE_TOP + v * T - pic.height * foot));
+  }
+  cores.set(key, c);
+  return c;
+}
+
 export const topdownSprites: TileArtLayer = {
   id: 'topdown-sprites',
   at({ tile, neighbours, origin }) {
@@ -256,18 +299,40 @@ export const topdownSprites: TileArtLayer = {
             gx,
             gy,
           ]);
+    // A forest tile's core, unless a river runs through where it would stand.
+    let cored = false;
+    if (species && CORED.has(kind)) {
+      cored = true;
+      for (let v = CORE[1] - 0.2; v <= CORE[3] && cored; v += 0.1)
+        for (let u = CORE[0]; u <= CORE[2]; u += 0.1) if (riverDistance(x + u, y + v) < 0.12) cored = false;
+    }
+    if (cored)
+      found.push({
+        fy: y + CORE[3],
+        p: {
+          pic: core(
+            kind,
+            list,
+            (2 * x + 3 * y + Math.floor(rnd(x >> 3, y >> 3, 54) * CORES)) % CORES,
+            rnd(x, y, 55) < 0.5,
+          ),
+          x: origin[0] - CORE_SIDE,
+          y: origin[1] - CORE_TOP,
+        },
+      });
     // A mountain tile none of the grid's peaks fits on has one of its own in the middle.
     if (kind === 'mountains' && !single) spots.push([x + 0.5, y + 0.62, 1e6 + x, y]);
     for (const [fx, fy, gx, gy] of spots) {
       if (gx >= 1e6 && found.length > 0) continue;
       if (fx < x || fx >= x + 1 || fy < y || fy >= y + 1) continue;
+      if (cored && fx - x >= CORE[0] && fx - x < CORE[2] && fy - y >= CORE[1] && fy - y < CORE[3]) continue;
       // How much of its own kind is round the sprite: 1 well inside, a half at the edge of another kind's tile.
       const [u, v] = [fx - x - 0.5, fy - y - 0.5];
       const [sx, sy, wx, wy] = [Math.sign(u), Math.sign(v), Math.abs(u), Math.abs(v)];
       let soft =
         (1 - wx) * (1 - wy) + wx * (1 - wy) * like(sx, 0) + (1 - wx) * wy * like(0, sy) + wx * wy * like(sx, sy);
       // Big woods have clearings and thin patches.
-      if (species)
+      if (species && !CORED.has(kind))
         soft *= 0.25 + 0.75 * smooth(-0.8, -0.3, noise(fx / 2.5, fy / 2.5, 81) + 0.45 * noise(fx / 7, fy / 7, 82));
       // Trees stay off a river, and off the strip just south of it that their crowns would hide; peaks off its water.
       let clear = riverDistance(fx, fy);
@@ -330,6 +395,9 @@ export const topdownSprites: TileArtLayer = {
       });
     }
     const placed = found.sort((a, b) => a.fy - b.fy).map((f) => f.p);
+    if (species)
+      (globalThis as { __tdTrees?: number }).__tdTrees =
+        ((globalThis as { __tdTrees?: number }).__tdTrees ?? 0) + placed.length;
     if (LABEL) {
       const what = species ? [kind.replace('Forest', ' forest')] : [kind === 'hills' ? 'HILL' : 'MOUNTAIN'];
       const old = !species && !own;
