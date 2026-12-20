@@ -82,6 +82,8 @@ for name in GROUNDS + WATER:
     own = HERE / 'art' / f'tex-{name}.png'
     t = Image.open(own if own.exists() else LAY / f'{name}.png').convert('RGB').resize((TILES * T, TILES * T), Image.LANCZOS)
     save(tint(name, np.asarray(t, np.float32) / 255), None, f'tex-{name}.webp')
+# The bare rock a mountain tile lies on (topdown-sprites.ts lays it under the mountain).
+save(np.asarray(Image.open(HERE / 'art' / 'tex-rock.png').convert('RGB').resize((TILES * T, TILES * T), Image.LANCZOS), np.float32) / 255, None, 'tex-rock.webp')
 # Water by the shore, and in a lake: the lake texture as clear shallow water, and as fresh water, greener and duller.
 lake = np.asarray(Image.open(OUT / 'tex-lake.webp').convert('RGB'), np.float32) / 255
 save(lake * np.array([.72, 1.02, 1.06], np.float32), None, 'tex-shallows.webp')
@@ -177,7 +179,7 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
         body = body.filter(ImageFilter.GaussianBlur(7))
         alpha = np.minimum(alpha, np.clip(np.asarray(body, np.float32) / 255 * 1.6 - .1, 0, 1))
         im = Image.fromarray((np.dstack([cut, alpha]) * 255 + .5).astype(np.uint8), 'RGBA')
-        im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f"{stem}{ground}-{n + (6 if 'peaks2' in sheet.stem else 0)}.webp", quality=92, method=6)
+        im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f"{stem}{ground}-{n + (6 if 'peaks2' in sheet.stem else 12 if 'peaks3' in sheet.stem else 0)}.webp", quality=92, method=6)
 # The pictures the owner looked through and threw out (2026-12-20): hills that read as hollows, mountains that are wide
 # ridges and massifs and not one compact peak, and half the mesas.
 DISCARD = """knollprairie-2 knollprairie-3 knollprairie-4 knollprairie-5 knollprairie-6 knollprairie-8 knollprairie-9
