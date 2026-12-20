@@ -192,7 +192,10 @@ export const topdownSprites: TileArtLayer = {
     // Where the sprites' feet are, each with a number of its own to pick its looks by. Trees and peaks stand on a
     // grid that runs across the map; a hill tile has one hill or two of its own, each a separate rise.
     const spots: [number, number, number, number][] = [];
-    if (kind === 'hills') {
+    // A painted mountain is one to a tile, in the tile's middle: a range is a row of different mountains.
+    const single = kind === 'mountains' && own;
+    if (single) spots.push([x + 0.5 + (rnd(x, y, 51) * 2 - 1) * 0.1, y + 0.66 + (rnd(x, y, 52) * 2 - 1) * 0.07, x, y]);
+    else if (kind === 'hills') {
       const two = rnd(x, y, 31) < 0.45;
       const at = two
         ? [
@@ -219,7 +222,7 @@ export const topdownSprites: TileArtLayer = {
             gy,
           ]);
     // A mountain tile none of the grid's peaks fits on has one of its own in the middle.
-    if (kind === 'mountains') spots.push([x + 0.5, y + 0.62, 1e6 + x, y]);
+    if (kind === 'mountains' && !single) spots.push([x + 0.5, y + 0.62, 1e6 + x, y]);
     for (const [fx, fy, gx, gy] of spots) {
       if (gx >= 1e6 && found.length > 0) continue;
       if (fx < x || fx >= x + 1 || fy < y || fy >= y + 1) continue;
@@ -236,10 +239,21 @@ export const topdownSprites: TileArtLayer = {
       if (clear < 1 && species)
         for (let k = 2; k < T * 0.4; k += 2) clear = Math.min(clear, riverDistance(fx, fy - k / T) + (k * 0.12) / T);
       soft *= species ? smooth(0.02, 0.1, clear) : smooth(0, 0.16, clear);
-      if (kind === 'hills' ? clear < 0.08 : soft < need[0] + (need[1] - need[0]) * rnd(gx, gy, salt + 40)) continue;
-      const name = list[Math.floor(rnd(gx, gy, salt + 60) * list.length)];
+      if (kind === 'hills' || single ? clear < 0.08 : soft < need[0] + (need[1] - need[0]) * rnd(gx, gy, salt + 40))
+        continue;
+      // No two mountains side by side are the same picture: the pictures run in step along rows, columns and
+      // diagonals, from a start of each stretch of country's own.
+      const name = single
+        ? list[(2 * x + 3 * y + Math.floor(rnd(x >> 3, y >> 3, 53) * list.length)) % list.length]
+        : list[Math.floor(rnd(gx, gy, salt + 60) * list.length)];
       let size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(gx, gy, salt + 80) * SIZES)) / (SIZES - 1);
-      if (own) size = (kind === 'hills' ? 1 : 0.85) * (rnd(gx, gy, salt + 80) < 0.5 ? 1.05 : 0.9);
+      if (own)
+        size =
+          kind === 'hills'
+            ? rnd(gx, gy, salt + 80) < 0.5
+              ? 1.05
+              : 0.9
+            : 0.8 + 0.1 * Math.floor(rnd(gx, gy, salt + 80) * 3);
       if (kind === 'hills' && spots.length > 1) size *= 0.75;
       if (!species) {
         // A hill or a peak stays on the tiles of its kind: it is as big as fits, and left out if that is too small.
