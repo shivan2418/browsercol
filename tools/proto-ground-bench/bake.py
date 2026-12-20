@@ -99,16 +99,15 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
         r = np.hypot((u - rx) / rx, (v - ry) / ry)
         alpha = 1 - np.clip((r - solid) / .3, 0, 1)
         alpha = alpha * alpha * (3 - 2 * alpha)
-        # A peak brings no patch of its own ground with it: only its rock and snow, which are greyer than the ground,
-        # its shaded side, which is darker, and a narrow fringe round them are kept. A hill is all ground, and keeps
-        # the round patch.
-        soft = np.asarray(Image.fromarray((cut * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(4)), np.float32) / 255
-        grey = lambda c: 1 - c.min(-1) / np.maximum(c.max(-1), 1e-3)
-        unlike = (grey(soft) < .62 * grey(own)) | (soft.mean(2) < .72 * own.mean())
-        if stem != 'peak':
-            unlike[:] = True
+        # A peak brings no patch of its own ground with it: it is cut along its own outline, which a model that tells
+        # a thing from its background has found (matte.py, art/matte-peaks-<ground>.png). A hill is all ground, and
+        # keeps the round patch.
+        if stem == 'peak':
+            unlike = np.asarray(Image.open(HERE / 'art' / f'matte-peaks-{ground}.png').convert('L').crop(box)) > 28
+        else:
+            unlike = np.ones(cut.shape[:2], bool)
         # Its biggest piece, found on a quarter-size copy.
-        small = np.asarray(Image.fromarray((unlike * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(33)).filter(ImageFilter.MinFilter(21)))[::4, ::4] > 0
+        small = np.asarray(Image.fromarray((unlike * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(17)).filter(ImageFilter.MinFilter(13)))[::4, ::4] > 0
         lab = np.zeros(small.shape, np.int32)
         best, count = 0, 0
         for sy, sx in zip(*np.nonzero(small)):
@@ -127,7 +126,7 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
             if size > best:
                 best, piece = size, count
         body = Image.fromarray(((lab == piece) * 255).astype(np.uint8)).resize((2 * rx, 2 * ry), Image.BILINEAR)
-        body = body.filter(ImageFilter.GaussianBlur(10))
+        body = body.filter(ImageFilter.GaussianBlur(7))
         alpha = np.minimum(alpha, np.clip(np.asarray(body, np.float32) / 255 * 1.6 - .1, 0, 1))
         im = Image.fromarray((np.dstack([cut, alpha]) * 255 + .5).astype(np.uint8), 'RGBA')
         im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f'{stem}{ground}-{n}.webp', quality=92, method=6)
