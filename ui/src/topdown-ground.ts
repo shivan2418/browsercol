@@ -27,7 +27,7 @@ export const UNKNOWN = '?';
 /** A ground's place in GROUNDS from its code, -1 for water or unknown. */
 export const rank = (code: string) => {
   const r = code.charCodeAt(0) - 97;
-  return code !== 'h' && code !== 'l' && code !== 'o' && r >= 0 && r < GROUNDS.length ? r : -1;
+  return code !== 's' && code !== 'l' && code !== 'o' && r >= 0 && r < GROUNDS.length ? r : -1;
 };
 
 /** layout.txt of the edge sheets: which tiles of the painted 10x10 sheet hold the ground. */
@@ -158,13 +158,13 @@ export function parseTile(name: string) {
   for (let i = 0; i < near.length; i++) if (near[i] !== UNKNOWN) ranks.add(rank(near[i]));
   const lands = [...ranks].filter((r) => r >= 0).sort((a, b) => a - b);
   const lake = near.includes('l');
-  const wet = near.includes('o') || near.includes('h');
+  const wet = near.includes('o') || near.includes('s');
   // A tile with nothing but its own ground about it, or nothing but open sea, is its texture and no more: the
   // texture's file, or 'deep' for the high seas.
   let plain: string | null = null;
   if (!near.includes(UNKNOWN) && lands.length === 1 && !wet && !lake) plain = `tex-${GROUNDS[lands[0]]}`;
   else if (near === 'ooooooooo') plain = 'tex-ocean';
-  else if (near === 'hhhhhhhhh') plain = 'deep';
+  else if (near === 'sssssssss') plain = 'deep';
   const files = lands.map((r) => `tex-${GROUNDS[r]}`);
   files.push(...lands.filter((r) => r > 0).map((r) => `edge-${GROUNDS[r]}`));
   if (wet && lands.length) files.push('tex-desert', 'edge-coast');
@@ -254,7 +254,7 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
   };
   /** Which of the nine tiles are high seas, and which land; one not known is like the tile itself. */
   const nine = near.split('').map((c) => (c === UNKNOWN ? own : c));
-  const isDeep = nine.map((c) => (c === 'h' ? 1 : 0));
+  const isDeep = nine.map((c) => (c === 's' ? 1 : 0));
   const isLand = nine.map((c) => (rank(c) >= 0 ? 1 : 0));
   const anyDeep = isDeep.includes(1);
   /** Every pixel of the tile itself, with where it is in the window. */

@@ -69,7 +69,7 @@ export function riverNet(
 ): RiverNet {
   const index = (x: number, y: number) => y * w + x;
   const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h;
-  const water = (x: number, y: number) => 'ohl'.includes(codes[index(x, y)]);
+  const water = (x: number, y: number) => 'osl'.includes(codes[index(x, y)]);
   const pos = new Map<number, Point>();
   const adj = new Map<number, number[]>();
   const major = new Map<number, boolean>();

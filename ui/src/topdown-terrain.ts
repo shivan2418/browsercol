@@ -30,7 +30,7 @@ const UNDER: Record<string, string> = {
   tropicalForest: 'savannah',
   wetlandForest: 'marsh',
 };
-const WATERS: Record<string, string> = { ocean: 'o', highSeas: 'h', lake: 'l', greatRiver: 'l' };
+const WATERS: Record<string, string> = { ocean: 'o', highSeas: 's', lake: 'l', greatRiver: 'l' };
 /** The most tiles a water enclosed by land has and is still drawn as a lake. */
 const POND = 6;
 const codeOfGround = (name: string) => String.fromCharCode(97 + GROUNDS.indexOf(name as (typeof GROUNDS)[number]));
@@ -69,13 +69,13 @@ export function groundCodes(
     if (codes[i] !== 'l') continue;
     const [x, y] = [i % w, Math.floor(i / w)];
     const sea = (nx: number, ny: number) =>
-      nx >= 0 && ny >= 0 && nx < w && ny < h && 'oh'.includes(codes[ny * w + nx] || '-');
+      nx >= 0 && ny >= 0 && nx < w && ny < h && 'os'.includes(codes[ny * w + nx] || '-');
     if (sea(x - 1, y) || sea(x + 1, y) || sea(x, y - 1) || sea(x, y + 1)) codes[i] = 'o';
   }
   // A small water with land all round it is a lake, whatever the map calls it: it gets no beach and no surf.
   const seen = new Uint8Array(w * h);
   for (let start = 0; start < w * h; start++) {
-    if ((codes[start] !== 'o' && codes[start] !== 'h') || seen[start]) continue;
+    if ((codes[start] !== 'o' && codes[start] !== 's') || seen[start]) continue;
     const pond = [start];
     seen[start] = 1;
     let open = false;
@@ -90,7 +90,7 @@ export function groundCodes(
         const n = ny * w + nx;
         // Open water: it runs off the map, or to where the map is not yet known.
         if (nx < 0 || ny < 0 || nx >= w || ny >= h || codes[n] === UNKNOWN) open = true;
-        else if ((codes[n] === 'o' || codes[n] === 'h') && !seen[n]) {
+        else if ((codes[n] === 'o' || codes[n] === 's') && !seen[n]) {
           seen[n] = 1;
           pond.push(n);
         }
@@ -125,6 +125,10 @@ export const codeAt = (x: number, y: number): string => {
   const c = latest.codes[y * latest.w + x];
   return rank(c) >= 0 ? c : '';
 };
+
+/** Whether a tile is water on the map groundCodes was last called for. Off the map is not. */
+export const waterAt = (x: number, y: number): boolean =>
+  !!latest && x >= 0 && y >= 0 && x < latest.w && y < latest.h && 'osl'.includes(latest.codes[y * latest.w + x]);
 
 /**
  * Every tile's shade, row by row: 'f' for a forest, whose floor is in shade, 'm' for mountains, whose feet are, '-'
