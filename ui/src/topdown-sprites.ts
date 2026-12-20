@@ -65,7 +65,7 @@ const DIRECTION: Record<string, Direction> = {
 
 const loaded = new Map<string, HTMLImageElement>();
 let loading: Promise<void> | null = null;
-const SPRITE = /^(oak|autumn|fir|boreal|jungle|palm|scrub|swamp|hill|mountain|mesa)-\d+$/;
+const SPRITE = /^(oak|autumn|fir|boreal|jungle|palm|scrub|swamp|hill|knoll[a-zA-Z]+|mountain|mesa)-\d+$/;
 /** Resolves once the sprites are loaded, at once when the painted Top-down view is not on. The map waits for it. */
 export function spritesReady(): Promise<void> {
   if (currentView() !== 'topdown' || !paintedGround()) return Promise.resolve();
@@ -178,10 +178,15 @@ export const topdownSprites: TileArtLayer = {
     };
     const code = codeAt(x, y);
     const ground = code ? GROUNDS[code.charCodeAt(0) - 97] : null;
+    // A hill is painted out of its own ground where there is such a painting (`knoll`), and so needs no tinting.
+    const knolls = kind === 'hills' ? files([`knoll${ground}`]) : [];
     const list = species
       ? files(species)
-      : files([kind === 'mountains' && ground === 'desert' ? 'mesa' : kind.slice(0, -1)]);
+      : knolls.length > 0
+        ? knolls
+        : files([kind === 'mountains' && ground === 'desert' ? 'mesa' : kind.slice(0, -1)]);
     if (list.length === 0) return null;
+    const own = knolls.length > 0;
     const found: { fy: number; p: Placed }[] = [];
     const reach = Math.ceil(jitter) + 1;
     // Where the sprites' feet are, each with a number of its own to pick its looks by. Trees and peaks stand on a
@@ -234,6 +239,7 @@ export const topdownSprites: TileArtLayer = {
       if (kind === 'hills' ? clear < 0.08 : soft < need[0] + (need[1] - need[0]) * rnd(gx, gy, salt + 40)) continue;
       const name = list[Math.floor(rnd(gx, gy, salt + 60) * list.length)];
       let size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(gx, gy, salt + 80) * SIZES)) / (SIZES - 1);
+      if (own) size = rnd(gx, gy, salt + 80) < 0.5 ? 1.05 : 0.9;
       if (kind === 'hills' && spots.length > 1) size *= 0.75;
       if (!species) {
         // A hill or a peak stays on the tiles of its kind: it is as big as fits, and left out if that is too small.
@@ -241,8 +247,8 @@ export const topdownSprites: TileArtLayer = {
         const over = kind === 'hills' ? OVER : 1.6 * OVER;
         const side = Math.min(fx - x + like(-1, 0), x + 1 - fx + like(1, 0)) + over;
         const fit = Math.min(
-          (4 * side * T) / img.width,
-          (2 * (fy - y + like(0, -1) + over) * T) / (img.height * foot),
+          (4 * side * T) / (img.width * (own ? 0.7 : 1)),
+          (2 * (fy - y + like(0, -1) + over) * T) / (img.height * (own ? 0.4 : foot)),
           (2 * (y + 1 - fy + like(0, 1) + over) * T) / (img.height * (1 - foot)),
         );
         size = Math.min(size, Math.floor(fit * 10) / 10);
@@ -253,7 +259,7 @@ export const topdownSprites: TileArtLayer = {
         size,
         rnd(gx, gy, salt + 100) < 0.5,
         species ? null : ground,
-        kind === 'hills',
+        kind === 'hills' && !own,
         !species,
         foot,
       );
