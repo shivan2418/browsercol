@@ -30,6 +30,11 @@ const UNDER: Record<string, string> = {
   tropicalForest: 'savannah',
   wetlandForest: 'marsh',
 };
+/**
+ * The game has one kind of hills and one of mountains, on no ground of their own. Here they stand on dry ground only:
+ * beside wet ground or ice they take the dry ground of the same climate.
+ */
+const STANDS_IN: Record<string, string> = { g: 'f', h: 'e', i: 'b' };
 const WATERS: Record<string, string> = { ocean: 'o', highSeas: 's', lake: 'l', greatRiver: 'l' };
 /** The most tiles a water enclosed by land has and is still drawn as a lake. */
 const POND = 6;
@@ -105,7 +110,7 @@ export function groundCodes(
       const count = new Map<string, number>();
       for (let ny = Math.max(0, y - 1); ny <= Math.min(h - 1, y + 1); ny++)
         for (let nx = Math.max(0, x - 1); nx <= Math.min(w - 1, x + 1); nx++) {
-          const c = codes[ny * w + nx];
+          const c = STANDS_IN[codes[ny * w + nx]] ?? codes[ny * w + nx];
           if (c && rank(c) >= 0) count.set(c, (count.get(c) ?? 0) + 1);
         }
       let best = '';
