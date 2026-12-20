@@ -95,8 +95,7 @@ const MEANS = means as Record<string, number[]>;
 const pictures = new Map<string, HTMLCanvasElement>();
 /**
  * A sprite at a size, flipped or not. The art is twice the size it is drawn at. A hill (`tint`) is in the colour of
- * the ground it stands on. So that it stands in the ground and not on it, a hill's or mountain's foot (`rooted`)
- * turns to the ground's colour and breaks up unevenly into it, and every sprite has a soft shadow at its foot.
+ * the ground it stands on. A tree (not `rooted`) has a soft shadow at its foot.
  */
 function picture(
   name: string,
@@ -132,42 +131,22 @@ function picture(
     }
     g.putImageData(data, 0, 0);
   }
-  if (rooted && ground && MEANS[ground]) {
-    const here = MEANS[ground];
-    const data = g.getImageData(0, 0, w, h);
-    const d = data.data;
-    const salt = name.length * 7 + name.charCodeAt(name.length - 1);
-    for (let px = 0; px < w; px++) {
-      // The lowest painted pixel of this column, and the band above it that sinks into the ground.
-      let low = h - 1;
-      while (low >= 0 && d[(low * w + px) * 4 + 3] < 40) low--;
-      if (low < 0) continue;
-      const band = h * (0.26 + 0.1 * noise(px / 9, salt, 61));
-      for (let py = Math.max(0, Math.ceil(low - band)); py <= low; py++) {
-        const i = (py * w + px) * 4;
-        const t = (py - (low - band)) / band + 0.12 * noise(px / 7, py / 7, salt);
-        const into = 0.75 * smooth(0, 0.8, t);
-        const grey = (d[i] + d[i + 1] + d[i + 2]) / 3 / 128;
-        for (let k = 0; k < 3; k++)
-          d[i + k] = d[i + k] * (1 - into) + Math.min(255, here[k] * (0.55 + 0.45 * grey)) * into;
-        d[i + 3] *= 1 - smooth(0.45, 1.0, t);
-      }
-    }
-    g.putImageData(data, 0, 0);
+  // A tree has a soft shadow at its foot. Hills and peaks have none: a shadow round each one outlines it, and they
+  // should run together.
+  if (!rooted) {
+    const [cx, cy] = [w / 2, Math.min(h - 1, h * foot)];
+    const [rx, ry] = [w * 0.34, Math.max(2, h * 0.07)];
+    g.globalCompositeOperation = 'destination-over';
+    g.setTransform(1, 0, 0, ry / rx, cx, cy);
+    const shadow = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+    shadow.addColorStop(0, 'rgba(20,30,20,0.34)');
+    shadow.addColorStop(0.6, 'rgba(20,30,20,0.16)');
+    shadow.addColorStop(1, 'rgba(20,30,20,0)');
+    g.fillStyle = shadow;
+    g.fillRect(-rx, -rx, 2 * rx, 2 * rx);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-over';
   }
-  // The shadow at its foot, under the sprite.
-  const [cx, cy] = [w / 2, Math.min(h - 1, h * foot)];
-  const [rx, ry] = rooted ? [w * 0.5, h * 0.2] : [w * 0.34, Math.max(2, h * 0.07)];
-  g.globalCompositeOperation = 'destination-over';
-  g.setTransform(1, 0, 0, ry / rx, cx, cy);
-  const shadow = g.createRadialGradient(0, 0, 0, 0, 0, rx);
-  shadow.addColorStop(0, `rgba(20,30,20,${rooted ? 0.4 : 0.34})`);
-  shadow.addColorStop(0.6, `rgba(20,30,20,${rooted ? 0.22 : 0.16})`);
-  shadow.addColorStop(1, 'rgba(20,30,20,0)');
-  g.fillStyle = shadow;
-  g.fillRect(-rx, -rx, 2 * rx, 2 * rx);
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.globalCompositeOperation = 'source-over';
   pictures.set(key, c);
   return c;
 }
