@@ -19,7 +19,7 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 page.on('pageerror', (e) => console.log('page error:', e.message));
 // The game starts in the Isometric view at full speed; only the switch to Top-down, which is what is timed, is slowed.
 await page.goto(
-  `${server.url}?skipstart&preset=${arg('preset', 'pan-large')}${process.argv.includes('--grid') ? '&tdgrid' : ''}`,
+  `${server.url}?skipstart&preset=${arg('preset', 'pan-large')}${process.argv.includes('--grid') ? '&tdgrid' : ''}${process.argv.includes('--tour') ? '&tdlabel' : ''}`,
 );
 await waitForResult(page, 900000);
 await new Promise((ok) => setTimeout(ok, 3000));
@@ -59,6 +59,29 @@ if (at.length === 2)
       return rows;
     }, at),
   );
+// --tour: a labelled shot of a hill and of a mountain on each ground the map has them on.
+if (process.argv.includes('--tour')) {
+  type Relief = { x: number; y: number; kind: string; ground: string; own: boolean };
+  const all = await page.evaluate(() => (window as unknown as { __tdRelief?: Relief[] }).__tdRelief ?? []);
+  const groups = new Map<string, Relief[]>();
+  for (const r of all) {
+    const key = `${r.kind}-${r.ground}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  for (const [key, list] of groups) {
+    // The one with the most of its kind near it.
+    const near = (a: Relief) => list.filter((b) => Math.abs(a.x - b.x) <= 2 && Math.abs(a.y - b.y) <= 2).length;
+    const inner = list.filter((r) => r.x > 12 && r.y > 8 && r.x < 188 && r.y < 112);
+    const best = (inner.length ? inner : list).reduce((a, b) => (near(b) > near(a) ? b : a));
+    const where = await page.evaluate(
+      ([x, y]) => (window as unknown as { fcReveal: (x: number, y: number) => unknown }).fcReveal(x, y),
+      [best.x, best.y],
+    );
+    await new Promise((ok) => setTimeout(ok, 2500));
+    fs.writeFileSync(path.join(dist, '../.cache', `tour-${key}.png`), await page.screenshot());
+    console.log(`tour ${key}: ${list.length} tiles, shown ${best.x},${best.y} at ${JSON.stringify(where)}`);
+  }
+}
 const file = path.join(dist, '../.cache', arg('out', 'topdown-time.png'));
 fs.writeFileSync(file, await page.screenshot());
 console.log(file);

@@ -162,13 +162,41 @@ function picture(
   return c;
 }
 
+/** With `?tdlabel` in the address every land tile says what it is, and the hills and mountains are listed. */
+const LABEL = typeof location !== 'undefined' && new URLSearchParams(location.search).has('tdlabel');
+const labels = new Map<string, HTMLCanvasElement>();
+function label(lines: string[], colour: string): HTMLCanvasElement {
+  const key = `${lines.join('|')}:${colour}`;
+  let c = labels.get(key);
+  if (c) return c;
+  c = Object.assign(document.createElement('canvas'), { width: T, height: 11 * lines.length + 2 });
+  const g = c.getContext('2d')!;
+  g.font = 'bold 10px sans-serif';
+  g.textAlign = 'center';
+  g.lineJoin = 'round';
+  lines.forEach((text, n) => {
+    g.strokeStyle = 'rgba(0,0,0,0.9)';
+    g.lineWidth = 3;
+    g.strokeText(text, T / 2, 10 + 11 * n, T - 2);
+    g.fillStyle = colour;
+    g.fillText(text, T / 2, 10 + 11 * n, T - 2);
+  });
+  labels.set(key, c);
+  return c;
+}
+const listed = new Set<string>();
+
 export const topdownSprites: TileArtLayer = {
   id: 'topdown-sprites',
   at({ tile, neighbours, origin }) {
     if (!tile.type || loaded.size === 0 || currentView() !== 'topdown' || !paintedGround()) return null;
     const kind = nameOf(tile.type.id);
     const species = SPECIES[kind];
-    if (!species && kind !== 'hills' && kind !== 'mountains') return null;
+    if (!species && kind !== 'hills' && kind !== 'mountains') {
+      const c = LABEL ? codeAt(tile.x, tile.y) : null;
+      const g = c ? GROUNDS[c.charCodeAt(0) - 97] : null;
+      return g ? [{ pic: label([g], '#fff'), x: origin[0], y: origin[1] + T - 14 }] : null;
+    }
     const { step, jitter, sizes, need } = SCATTER[kind] ?? TREES;
     const salt = species ? 11 : kind === 'hills' ? 12 : 13;
     const { x, y } = tile;
@@ -296,7 +324,25 @@ export const topdownSprites: TileArtLayer = {
         },
       });
     }
-    return found.sort((a, b) => a.fy - b.fy).map((f) => f.p);
+    const placed = found.sort((a, b) => a.fy - b.fy).map((f) => f.p);
+    if (LABEL) {
+      const what = species ? [kind.replace('Forest', ' forest')] : [kind === 'hills' ? 'HILL' : 'MOUNTAIN'];
+      const old = !species && !own;
+      placed.push({
+        pic: label(
+          [...what, `on ${ground}`, ...(old ? ['OLD ART'] : [])],
+          old ? '#ff6a5a' : species ? '#cfe' : '#ffe14a',
+        ),
+        x: origin[0],
+        y: origin[1] + T - (old ? 36 : 25),
+      });
+      if (!species && !listed.has(`${x},${y}`)) {
+        listed.add(`${x},${y}`);
+        const w = window as unknown as { __tdRelief?: unknown[] };
+        (w.__tdRelief ??= []).push({ x, y, kind, ground, own });
+      }
+    }
+    return placed;
   },
 };
 
