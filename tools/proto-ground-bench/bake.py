@@ -105,7 +105,7 @@ for folder, stems, scale in (('trees', ['oak', 'autumn', 'fir', 'boreal', 'jungl
 # Hills and peaks painted onto a ground's own texture (art/sheet-hills-<ground>.png: the texture at four times its
 # size with 12 hills raised out of it, in 4 columns and 3 rows; sheet-peaks-<ground>.png: 6 mountains, 3 by 2): each
 # with the ground round it, fading out to nothing, in the ground's own colours.
-for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / 'art').glob('sheet-peaks-*.png')):
+for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / 'art').glob('sheet-peaks*-*.png')):
     ground = sheet.stem.split('-')[-1]
     cols, rows, stem, solid = (4, 3, 'knoll', .5) if 'hills' in sheet.stem else (3, 2, 'peak', .62)
     p = np.asarray(Image.open(sheet).convert('RGB'), np.float32) / 255
@@ -140,7 +140,7 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
         # a thing from its background has found (matte.py, art/matte-peaks-<ground>.png). A hill is all ground, and
         # keeps the round patch.
         if stem == 'peak':
-            unlike = np.asarray(Image.open(HERE / 'art' / f'matte-peaks-{ground}.png').convert('L').crop(box)) > 28
+            unlike = np.asarray(Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L').crop(box)) > 28
         else:
             unlike = np.ones(cut.shape[:2], bool)
         # Its biggest piece, found on a quarter-size copy.
@@ -166,7 +166,20 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
         body = body.filter(ImageFilter.GaussianBlur(7))
         alpha = np.minimum(alpha, np.clip(np.asarray(body, np.float32) / 255 * 1.6 - .1, 0, 1))
         im = Image.fromarray((np.dstack([cut, alpha]) * 255 + .5).astype(np.uint8), 'RGBA')
-        im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f'{stem}{ground}-{n}.webp', quality=92, method=6)
+        im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f"{stem}{ground}-{n + (6 if 'peaks2' in sheet.stem else 0)}.webp", quality=92, method=6)
+# The pictures the owner looked through and threw out (2026-12-20): hills that read as hollows, mountains that are wide
+# ridges and massifs and not one compact peak, and half the mesas.
+DISCARD = """knollprairie-2 knollprairie-3 knollprairie-4 knollprairie-5 knollprairie-6 knollprairie-8 knollprairie-9
+knollprairie-10 knollprairie-11 knollsavannah-0 knollsavannah-2 knollsavannah-3 knollsavannah-4 knollsavannah-5
+knollsavannah-6 knollsavannah-8 knollsavannah-10 knollplains-3 knollplains-4 knollplains-6 knollplains-7 knollplains-8
+knollplains-9 knollplains-10 knollplains-11 knollgrassland-1 knollgrassland-3 knollgrassland-6 knollgrassland-7
+knollgrassland-8 knollgrassland-9 knollgrassland-10 knollgrassland-11 knolltundra-1 knolltundra-6 knolltundra-8
+knolltundra-9 knolltundra-10 knolldesert-3 knolldesert-5 knolldesert-6 knolldesert-7 knolldesert-8 knolldesert-9
+knolldesert-10 knolldesert-11 peakprairie-1 peakprairie-2 peakprairie-3 peakprairie-4 peaksavannah-2 peaksavannah-3
+peaksavannah-4 peakplains-1 peakplains-2 peakplains-4 peakgrassland-2 peakgrassland-3 peakgrassland-4 peaktundra-2
+peaktundra-3 peaktundra-4 peaktundra-5 mesa-2 mesa-3 mesa-5 mesa-6 mesa-8 mesa-9 mesa-10 mesa-11""".split()
+for name in DISCARD:
+    (OUT / f'{name}.webp').unlink(missing_ok=True)
 # The rivers' water (art/river-strips.png: straight stretches of river): the calm stretch over the deep one, each a
 # quarter of the painting's size, 20 pixels of water across, its two ends meeting without a seam, its colour a little
 # duller and darker than the sea (render_edges.py).

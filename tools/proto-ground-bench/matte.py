@@ -8,7 +8,7 @@ from PIL import Image
 from rembg import remove, new_session
 art, out = Path(sys.argv[1]), Path(sys.argv[2])
 session = new_session(sys.argv[3] if len(sys.argv) > 3 else 'isnet-general-use')
-for sheet in sorted(art.glob('sheet-peaks-*.png')) + sorted(art.glob('sheet-hills-*.png')):
+for sheet in sorted(art.glob('sheet-peaks*-*.png')) + sorted(art.glob('sheet-hills-*.png')):
     cols, rows = (3, 2) if 'peaks' in sheet.stem else (4, 3)
     im = Image.open(sheet).convert('RGB')
     w, h = im.size
