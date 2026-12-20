@@ -59,6 +59,21 @@ if (at.length === 2)
       return rows;
     }, at),
   );
+// --find hg: where tiles of the first ground code have a tile of the second beside them.
+if (arg('find', '')) {
+  console.log(
+    'found',
+    await page.evaluate(([a, b]) => {
+      const c = (globalThis as unknown as { __tdCodes: { w: number; h: number; codes: string } }).__tdCodes;
+      const out: string[] = [];
+      for (let y = 1; y < c.h - 1; y++)
+        for (let x = 1; x < c.w - 1; x++)
+          if (c.codes[y * c.w + x] === a && [-1, 1, -c.w, c.w].some((d) => c.codes[y * c.w + x + d] === b))
+            out.push(`${x},${y}`);
+      return out.slice(0, 40).join(' ');
+    }, arg('find', '').split('')),
+  );
+}
 // --tour: a labelled shot of a hill and of a mountain on each ground the map has them on.
 if (process.argv.includes('--tour')) {
   type Relief = { x: number; y: number; kind: string; ground: string; own: boolean };

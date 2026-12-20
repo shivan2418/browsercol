@@ -127,8 +127,14 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills-*.png')) + sorted((HERE / '
         box = (cx - rx, cy - ry, cx + rx, cy + ry)
         cut = np.asarray(Image.fromarray((p * 255 + .5).astype(np.uint8)).crop(box), np.float32) / 255
         v, u = np.mgrid[0:2 * ry, 0:2 * rx]
-        r = np.hypot((u - rx) / rx, (v - ry) / ry)
-        alpha = 1 - np.clip((r - solid) / .3, 0, 1)
+        if stem == 'knoll':
+            # A hill's patch of ground is no wider than the hill, and lower than it is wide, so that it stays inside
+            # the hill's own tile and does not show against a neighbour of another ground.
+            r = np.hypot((u - rx) / (rx * .72), (v - ry) / (ry * .58))
+            alpha = 1 - np.clip((r - .68) / .32, 0, 1)
+        else:
+            r = np.hypot((u - rx) / rx, (v - ry) / ry)
+            alpha = 1 - np.clip((r - solid) / .3, 0, 1)
         alpha = alpha * alpha * (3 - 2 * alpha)
         # A peak brings no patch of its own ground with it: it is cut along its own outline, which a model that tells
         # a thing from its background has found (matte.py, art/matte-peaks-<ground>.png). A hill is all ground, and

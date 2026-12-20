@@ -234,15 +234,15 @@ export const topdownSprites: TileArtLayer = {
       const two = rnd(x, y, 31) < 0.45;
       const at = two
         ? [
-            [0.3, own ? 0.36 : 0.42],
-            [0.7, own ? 0.66 : 0.7],
+            [own ? 0.36 : 0.3, own ? 0.36 : 0.42],
+            [own ? 0.64 : 0.7, own ? 0.64 : 0.7],
           ]
         : [[0.5, own ? 0.52 : 0.6]];
       const mirror = rnd(x, y, 32) < 0.5;
       at.forEach(([u, v], n) =>
         spots.push([
-          x + (mirror ? 1 - u : u) + (rnd(x, y, 33 + n) * 2 - 1) * 0.07,
-          y + v + (rnd(x, y, 36 + n) * 2 - 1) * 0.06,
+          x + (mirror ? 1 - u : u) + (rnd(x, y, 33 + n) * 2 - 1) * (own ? 0.03 : 0.07),
+          y + v + (rnd(x, y, 36 + n) * 2 - 1) * (own ? 0.03 : 0.06),
           x * 2 + n,
           y,
         ]),

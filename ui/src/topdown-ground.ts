@@ -305,8 +305,13 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
     });
   }
   // The grounds, lowest first.
+  // Swamp is unlike every ground beside it: mixed in patches along its edge it leaves bits of itself standing alone,
+  // so it keeps a plain edge.
+  const mixOf = (layer: number) => (GROUNDS[layer] === 'swamp' ? 0 : MIX);
   const thinning = (sp: number, gx: number, gy: number, layer: number) =>
-    sp > 0.92 ? 0 : Math.min(0.7, MIX * 0.8 * (1 - smooth(0.5, 0.92, sp)) * (2 - patchAt(gx, gy, layer)) * 0.5);
+    sp > 0.92
+      ? 0
+      : Math.min(0.7, mixOf(layer) * 0.8 * (1 - smooth(0.5, 0.92, sp)) * (2 - patchAt(gx, gy, layer)) * 0.5);
   for (const layer of lands) {
     if (layer === 0) continue;
     const [tex, sheet] = [file(`tex-${GROUNDS[layer]}`), file(`edge-${GROUNDS[layer]}`)];
@@ -328,10 +333,13 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
         }
     each((i, px, py, o) => {
       let a = l.a[i] < 1 ? Math.max(l.a[i], inside(within, px, py)) : 1;
-      const sp = a < 1 ? sample(spread, px, py) : 1;
+      const sp = a < 1 || l.from[i] >= 0 ? sample(spread, px, py) : 1;
       if (a === 0 && sp < 0.08) return;
+      // A bit of the edge with little of its ground round it stands alone, cut off where two pieces of the sheet
+      // meet: it is left out.
+      a *= smooth(0.2, 0.36, sp);
       const [gx, gy] = [wx0 + px, wy0 + py];
-      const seep = a < 1 ? Math.min(0.8, MIX * smooth(0.08, 0.5, sp) * patchAt(gx, gy, layer) * (1 - a)) : 0;
+      const seep = a < 1 ? Math.min(0.8, mixOf(layer) * smooth(0.08, 0.5, sp) * patchAt(gx, gy, layer) * (1 - a)) : 0;
       a *= 1 - thinning(sp, gx, gy, layer);
       const t = texAt(px, py);
       for (let k = 0; k < 3; k++) {
