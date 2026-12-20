@@ -38,7 +38,7 @@ const SCATTER: Record<string, Scatter> = {
   scrubForest: { ...TREES, step: 0.3 },
   borealForest: { ...TREES, step: 0.22 },
   wetlandForest: { ...TREES, step: 0.22 },
-  hills: { step: 1, jitter: 0, sizes: [0.85, 1.1], foot: 0.7, need: [0, 0] },
+  hills: { step: 1, jitter: 0, sizes: [1.15, 1.4], foot: 0.7, need: [0, 0] },
   mountains: { step: 0.6, jitter: 0.4, sizes: [0.75, 1.35], foot: 0.72, need: [0.4, 0.6] },
 };
 /**
@@ -49,6 +49,8 @@ export const SPRITE_PASS = 2;
 
 /** The sizes a sprite comes in: each is drawn once and used many times. */
 const SIZES = 4;
+/** How far, in tiles, a hill or a peak may reach over the edge of its own kind's tiles. */
+const OVER = 0.1;
 
 const DIRECTION: Record<string, Direction> = {
   '0,-1': 'N',
@@ -132,6 +134,11 @@ function picture(
         const tinted = Math.min(255, p[k] * (1 - far) + ((grey * here[k]) / mean) * far);
         d[i + k] = 0.94 * (0.5 * d[i + k] + 0.5 * tinted);
       }
+      // Lit from the upper left, as the peaks are, so it reads as a rise and not as a bush.
+      const [px, py] = [((i / 4) % w) / w, Math.floor(i / 4 / w) / h];
+      const lit = 0.86 * (1 + 0.5 * Math.max(-0.5, Math.min(0.12, 0.45 - px + 0.9 * (0.4 - py))));
+      const dull = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      for (let k = 0; k < 3; k++) d[i + k] = Math.min(255, (0.22 * dull + 0.78 * d[i + k]) * lit);
     }
     g.putImageData(data, 0, 0);
   }
@@ -206,7 +213,10 @@ export const topdownSprites: TileArtLayer = {
             gx,
             gy,
           ]);
+    // A mountain tile none of the grid's peaks fits on has one of its own in the middle.
+    if (kind === 'mountains') spots.push([x + 0.5, y + 0.62, 1e6 + x, y]);
     for (const [fx, fy, gx, gy] of spots) {
+      if (gx >= 1e6 && found.length > 0) continue;
       if (fx < x || fx >= x + 1 || fy < y || fy >= y + 1) continue;
       // How much of its own kind is round the sprite: 1 well inside, a half at the edge of another kind's tile.
       const [u, v] = [fx - x - 0.5, fy - y - 0.5];
@@ -223,7 +233,21 @@ export const topdownSprites: TileArtLayer = {
       soft *= species ? smooth(0.02, 0.1, clear) : smooth(0, 0.16, clear);
       if (kind === 'hills' ? clear < 0.08 : soft < need[0] + (need[1] - need[0]) * rnd(gx, gy, salt + 40)) continue;
       const name = list[Math.floor(rnd(gx, gy, salt + 60) * list.length)];
-      const size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(gx, gy, salt + 80) * SIZES)) / (SIZES - 1);
+      let size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(gx, gy, salt + 80) * SIZES)) / (SIZES - 1);
+      if (kind === 'hills' && spots.length > 1) size *= 0.75;
+      if (!species) {
+        // A hill or a peak stays on the tiles of its kind: it is as big as fits, and left out if that is too small.
+        const img = loaded.get(name)!;
+        const over = kind === 'hills' ? OVER : 1.6 * OVER;
+        const side = Math.min(fx - x + like(-1, 0), x + 1 - fx + like(1, 0)) + over;
+        const fit = Math.min(
+          (4 * side * T) / img.width,
+          (2 * (fy - y + like(0, -1) + over) * T) / (img.height * foot),
+          (2 * (y + 1 - fy + like(0, 1) + over) * T) / (img.height * (1 - foot)),
+        );
+        size = Math.min(size, Math.floor(fit * 10) / 10);
+        if (size < (kind === 'hills' ? 0.5 : sizes[0])) continue;
+      }
       const pic = picture(
         name,
         size,
