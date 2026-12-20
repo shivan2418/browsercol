@@ -164,10 +164,21 @@ export function riverNet(
     else [end, hend, send] = [here, ha * 0.6, sa];
     const list: Stretch[] = [];
     const [x, y] = [a % w, Math.floor(a / w)];
+    // A tile that runs out into water and is joined to a river running on elsewhere: its water goes both ways.
+    if (mouth.has(a) && down != null) {
+      const hd = (ha + half(down)) / 2;
+      list.push({
+        from: mid(here, pos.get(down)!),
+        via: here,
+        to: end,
+        widths: [hd, Math.max(hd, ha * 0.9), hend],
+        far: [(sa + far.get(down)!) / 2, send],
+      });
+    }
     if (ups.length === 0 && loose.has(a) && down != null) {
       // The river comes in over the side of a tile not yet explored.
       list.push({ from: loose.get(a)!, via: here, to: end, widths: [ha, ha, hend], far: [sa + 0.5, send] });
-    } else if (ups.length === 0) {
+    } else if (ups.length === 0 && !(mouth.has(a) && down != null)) {
       // A source simply stops, a little narrower, with a slight bend: no spike and no pool.
       const m = mid(here, end);
       const k = (0.1 + 0.1 * rnd(x, y, 25)) * (rnd(x, y, 26) < 0.5 ? -1 : 1);
