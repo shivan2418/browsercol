@@ -132,15 +132,24 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 
             on = matte[y0:y0 + ch, x0:x0 + cw] > 28
             # Stray bits of outline away from the thing itself do not count: only columns and rows well filled do.
             xs, ys = np.nonzero(on.sum(0) > .15 * on.sum(0).max())[0], np.nonzero(on.sum(1) > .15 * on.sum(1).max())[0]
-            cx, cy = x0 + int((xs[0] + xs[-1]) / 2), y0 + int(ys[-1] - .48 * ry)
+            # Every picture holds its thing at the same size, .84 of the picture across or .68 of it high, whichever
+            # it reaches first: the game fits a picture to its tile by those numbers, so nothing leaves its tile
+            # however big the painter made it.
+            k = max((xs[-1] - xs[0]) / (.84 * 2 * rx), (ys[-1] - ys[0]) / (.68 * 2 * ry))
+            hx, hy = int(rx * k), int(ry * k)
+            cx, cy = x0 + int((xs[0] + xs[-1]) / 2), y0 + int(ys[-1] - .48 * hy)
         else:
             # A hill is in the middle of its picture: the middle of what stands out most from the flat ground.
             m = rough[y0:y0 + ch, x0:x0 + cw]
             m = np.clip(m - .4 * m.max(), 0, None)
             cx, cy = int(x0 + (m * xx).sum() / m.sum()), int(y0 + (m * yy).sum() / m.sum())
         # The box may reach over the sheet's edge, where the ground is carried on, mirrored.
-        box = (cx - rx, cy - ry, cx + rx, cy + ry)
-        cut = padded[cy:cy + 2 * ry, cx:cx + 2 * rx]
+        if matte is None:
+            hx, hy = rx, ry
+        box = (cx - hx, cy - hy, cx + hx, cy + hy)
+        cut = padded[cy + ry - hy:cy + ry + hy, cx + rx - hx:cx + rx + hx]
+        if (hx, hy) != (rx, ry):
+            cut = np.asarray(Image.fromarray((cut * 255 + .5).astype(np.uint8)).resize((2 * rx, 2 * ry), Image.LANCZOS), np.float32) / 255
         v, u = np.mgrid[0:2 * ry, 0:2 * rx]
         if not cutout:
             # A hill's patch of ground is no wider than the hill, and lower than it is wide, so that it stays inside
@@ -155,7 +164,7 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 
         # a thing from its background has found (matte.py, art/matte-peaks-<ground>.png). A hill is all ground, and
         # keeps the round patch.
         if cutout:
-            unlike = np.asarray(Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L').crop(box)) > 28
+            unlike = np.asarray(Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L').crop(box).resize((2 * rx, 2 * ry))) > 28
         else:
             unlike = np.ones(cut.shape[:2], bool)
         # Its biggest piece, found on a quarter-size copy.
