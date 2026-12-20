@@ -118,12 +118,23 @@ export function groundCodes(
       codes[i] = best;
     }
   for (const i of relief) codes[i] ||= codeOfGround('grassland');
-  latest = { w, h, codes: codes.join('') };
+  const kinds: string[] = Array.from({ length: w * h }, () => '-');
+  for (const i of relief) {
+    const name = nameOf(typeAt(i % w, Math.floor(i / w))!.id);
+    kinds[i] = name === 'mountains' ? 'm' : name === 'hills' ? 'h' : '-';
+  }
+  latest = { w, h, codes: codes.join(''), kinds: kinds.join('') };
   (globalThis as { __tdCodes?: unknown }).__tdCodes = latest;
   return latest.codes;
 }
 
-let latest: { w: number; h: number; codes: string } | null = null;
+let latest: { w: number; h: number; codes: string; kinds: string } | null = null;
+/** 'm' for a mountain tile, 'h' for a hill tile, '' for any other, on the map groundCodes was last called for. */
+export const reliefAt = (x: number, y: number): string => {
+  if (!latest || x < 0 || y < 0 || x >= latest.w || y >= latest.h) return '';
+  const k = latest.kinds[y * latest.w + x];
+  return k === '-' ? '' : k;
+};
 /** A land tile's ground code on the map groundCodes was last called for, '' for water, unknown or off the map. */
 export const codeAt = (x: number, y: number): string => {
   if (!latest || x < 0 || y < 0 || x >= latest.w || y >= latest.h) return '';

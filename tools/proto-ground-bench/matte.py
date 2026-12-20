@@ -8,8 +8,8 @@ from PIL import Image
 from rembg import remove, new_session
 art, out = Path(sys.argv[1]), Path(sys.argv[2])
 session = new_session(sys.argv[3] if len(sys.argv) > 3 else 'isnet-general-use')
-for sheet in sorted(art.glob('sheet-peaks*-*.png')) + sorted(art.glob('sheet-hills*-*.png')):
-    cols, rows = (4, 3) if 'hills-' in sheet.stem else (3, 2)
+for sheet in sorted(art.glob('sheet-peaks*-*.png')) + sorted(art.glob('sheet-hills*-*.png')) + sorted(art.glob('sheet-range*-*.png')):
+    cols, rows = (4, 3) if 'hills-' in sheet.stem else (2, 2) if 'rangeh' in sheet.stem else (4, 1) if 'rangev' in sheet.stem else (3, 2)
     im = Image.open(sheet).convert('RGB')
     w, h = im.size
     matte = Image.new('L', im.size, 0)

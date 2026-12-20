@@ -19,7 +19,7 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
 page.on('pageerror', (e) => console.log('page error:', e.message));
 // The game starts in the Isometric view at full speed; only the switch to Top-down, which is what is timed, is slowed.
 await page.goto(
-  `${server.url}?skipstart&preset=${arg('preset', 'pan-large')}${process.argv.includes('--grid') ? '&tdgrid' : ''}${process.argv.includes('--tour') ? '&tdlabel' : ''}${arg('map', '') ? `&map=${arg('map', '')}` : ''}${process.argv.includes('--label') ? '&tdlabel' : ''}${process.argv.includes('--xy') ? '&tdxy' : ''}${arg('core', '') ? `&tdcore=${arg('core', '')}` : ''}`,
+  `${server.url}?skipstart&preset=${arg('preset', 'pan-large')}${process.argv.includes('--grid') ? '&tdgrid' : ''}${process.argv.includes('--tour') ? '&tdlabel' : ''}${arg('map', '') ? `&map=${arg('map', '')}` : ''}${process.argv.includes('--label') ? '&tdlabel' : ''}${process.argv.includes('--xy') ? '&tdxy' : ''}${arg('core', '') ? `&tdcore=${arg('core', '')}` : ''}${arg('ranges', '') ? `&tdranges=${arg('ranges', '')}` : ''}`,
 );
 await waitForResult(page, 900000);
 await new Promise((ok) => setTimeout(ok, 3000));
@@ -81,6 +81,26 @@ console.log(
     .catch(() => null),
 );
 console.log('tree sprites placed:', await page.evaluate(() => (globalThis as { __tdTrees?: number }).__tdTrees));
+// --columns d: where mountains on that ground code stand two above each other with none beside them.
+if (arg('columns', '')) {
+  console.log(
+    'columns',
+    await page.evaluate(
+      (g) => {
+        const c = (globalThis as unknown as { __tdCodes: { w: number; h: number; codes: string; kinds: string } })
+          .__tdCodes;
+        const m = (x: number, y: number) =>
+          x >= 0 && y >= 0 && x < c.w && y < c.h && c.kinds[y * c.w + x] === 'm' && c.codes[y * c.w + x] === g;
+        const lone = (x: number, y: number) => m(x, y) && !m(x - 1, y) && !m(x + 1, y);
+        const out: string[] = [];
+        for (let y = 0; y < c.h; y++)
+          for (let x = 0; x < c.w; x++) if (lone(x, y) && lone(x, y + 1) && !lone(x, y - 1)) out.push(`${x},${y}`);
+        return out.slice(0, 12).join(' ');
+      },
+      arg('columns', ''),
+    ),
+  );
+}
 // --find hg: where tiles of the first ground code have a tile of the second beside them.
 if (arg('find', '')) {
   console.log(

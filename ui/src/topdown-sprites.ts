@@ -10,7 +10,7 @@ import { currentView, T, type Direction } from './projection';
 import { noise, rnd, smooth } from './topdown-noise';
 import { riverDistance } from './topdown-rivers';
 import { registerTileArt, type Placed, type TileArtLayer } from './tile-art';
-import { GROUNDS, artNames, codeAt, image, nameOf, paintedGround, waterAt } from './topdown-terrain';
+import { GROUNDS, artNames, codeAt, image, nameOf, paintedGround, reliefAt, waterAt } from './topdown-terrain';
 
 /** The trees of each forest, by the start of their files' names; a name given twice is picked twice as often. */
 const SPECIES: Record<string, string[]> = {
@@ -65,7 +65,8 @@ const DIRECTION: Record<string, Direction> = {
 
 const loaded = new Map<string, HTMLImageElement>();
 let loading: Promise<void> | null = null;
-const SPRITE = /^(oak|autumn|fir|boreal|jungle|palm|scrub|swamp|hill|knoll[a-zA-Z]+|peak[a-zA-Z]+|mountain|mesa)-\d+$/;
+const SPRITE =
+  /^(oak|autumn|fir|boreal|jungle|palm|scrub|swamp|hill|knoll[a-zA-Z]+|peak[a-zA-Z]+|range[a-zA-Z0-9]+|mountain|mesa)-\d+$/;
 /** Resolves once the sprites are loaded, at once when the painted Top-down view is not on. The map waits for it. */
 export function spritesReady(): Promise<void> {
   if (currentView() !== 'topdown' || !paintedGround()) return Promise.resolve();
@@ -234,6 +235,44 @@ function core(kind: string, list: string[], variant: number, flip: boolean): HTM
   return c;
 }
 
+/**
+ * Mountains in a row are one ridge: two mountain tiles side by side on the same ground are covered by one picture two
+ * tiles long, and so are two above each other where the range is one tile wide. A ridge is never thicker than a
+ * tile. Tiles are paired from the west end of a row, or the north end of a column; an odd one out has a mountain of
+ * its own. `?tdranges=off` gives every tile its own mountain. What a mountain tile has: the picture of the ridge it
+ * is the west or south tile of, 'covered' for the ridge's other tile, or null for a mountain of its own.
+ */
+const RANGES = typeof location === 'undefined' || new URLSearchParams(location.search).get('tdranges') !== 'off';
+function ridge(
+  x: number,
+  y: number,
+  code: string,
+  ground: string,
+): { name: string; along: boolean } | 'covered' | null {
+  if (!RANGES) return null;
+  const m = (ax: number, ay: number) => reliefAt(ax, ay) === 'm' && codeAt(ax, ay) === code;
+  const pick = (stem: string, salt: number) => {
+    const list = files([`${stem}${ground}`]);
+    return list.length ? list[Math.floor(rnd(x, y, salt) * list.length)] : null;
+  };
+  if (m(x - 1, y) || m(x + 1, y)) {
+    let start = x;
+    while (m(start - 1, y)) start--;
+    if ((x - start) % 2 === 1) return files([`rangeh2${ground}`]).length ? 'covered' : null;
+    const name = m(x + 1, y) ? pick('rangeh2', 57) : null;
+    return name ? { name, along: true } : null;
+  }
+  // A column: mountain tiles above each other with no mountain to either side of them.
+  const lone = (ay: number) => m(x, ay) && !m(x - 1, ay) && !m(x + 1, ay);
+  let start = y;
+  while (lone(start - 1)) start--;
+  if ((y - start) % 2 === 1) {
+    const name = pick('rangev2', 58);
+    return name ? { name, along: false } : null;
+  }
+  return lone(y + 1) && files([`rangev2${ground}`]).length ? 'covered' : null;
+}
+
 export const topdownSprites: TileArtLayer = {
   id: 'topdown-sprites',
   at({ tile, neighbours, origin }) {
@@ -324,6 +363,23 @@ export const topdownSprites: TileArtLayer = {
         for (let u = CORE[0]; u <= CORE[2]; u += 0.1) if (riverDistance(x + u, y + v) < 0.12) cored = false;
     }
     const used: string[] = [];
+    const part = kind === 'mountains' && code && ground ? ridge(x, y, code, ground) : null;
+    if (part) {
+      // The ridge is drawn by its west tile, or its south one, so that what stands in front of it is drawn after it.
+      spots.length = 0;
+      if (part !== 'covered') {
+        const pic = picture(part.name, 1, false, null, false, true, 1);
+        used.push(part.name);
+        found.push({
+          fy: y,
+          p: {
+            pic,
+            x: origin[0] + (part.along ? T : T / 2) - pic.width / 2,
+            y: Math.round(origin[1] + 0.97 * T) - (pic.height - 4),
+          },
+        });
+      }
+    }
     let coreNote = '';
     if (cored) {
       const variant = (2 * x + 3 * y + Math.floor(rnd(x >> 3, y >> 3, 54) * CORES)) % CORES;
@@ -344,7 +400,7 @@ export const topdownSprites: TileArtLayer = {
         },
       });
     // A mountain tile none of the grid's peaks fits on has one of its own in the middle.
-    if (kind === 'mountains' && !single) spots.push([x + 0.5, y + 0.62, 1e6 + x, y]);
+    if (kind === 'mountains' && !single && !part) spots.push([x + 0.5, y + 0.62, 1e6 + x, y]);
     for (const [fx, fy, gx, gy] of spots) {
       if (gx >= 1e6 && found.length > 0) continue;
       if (fx < x || fx >= x + 1 || fy < y || fy >= y + 1) continue;
@@ -434,7 +490,9 @@ export const topdownSprites: TileArtLayer = {
         ? `${coreNote}${used.length} loose trees (${[...new Set(used.map((n) => n.replace(/-\d+$/, '')))].join(', ') || 'none'})`
         : used.length
           ? `picture ${used.join(', ')}`
-          : `no ${kind === 'hills' ? 'hill' : 'mountain'} fits`,
+          : part === 'covered'
+            ? 'under the ridge of the tile beside it'
+            : `no ${kind === 'hills' ? 'hill' : 'mountain'} fits`,
     );
     if (species)
       (globalThis as { __tdTrees?: number }).__tdTrees =

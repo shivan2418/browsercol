@@ -191,6 +191,39 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 
         alpha = np.minimum(alpha, np.clip(np.asarray(body, np.float32) / 255 * 1.6 - .1, 0, 1))
         im = Image.fromarray((np.dstack([cut, alpha]) * 255 + .5).astype(np.uint8), 'RGBA')
         im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f"{stem}{ground}-{n + (6 if 'peaks2' in sheet.stem else 12 if 'peaks3' in sheet.stem or 'hills2' in sheet.stem else 0)}.webp", quality=92, method=6)
+# Mountain ranges two tiles long (art/sheet-rangeh2-<ground>.png: 4 ridges that run left to right, 2 by 2;
+# sheet-rangev2-<ground>.png: 4 that run top to bottom, side by side), each cut along its own outline. A tile is 128
+# across in these pictures. A ridge is as long as its two tiles and no thicker than one: it is scaled to whichever it
+# reaches first, and stands with its foot 8 above the picture's bottom, in the middle from side to side.
+for sheet in sorted((HERE / 'art').glob('sheet-range*-*.png')):
+    ground = sheet.stem.split('-')[-1]
+    along = 'rangeh' in sheet.stem
+    cols, rows = (2, 2) if along else (4, 1)
+    (ow, oh), (mw, mh) = ((280, 160), (250, 122)) if along else ((152, 280), (118, 250))
+    p = np.asarray(Image.open(sheet).convert('RGB'), np.float32) / 255
+    matte = Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L')
+    m = np.asarray(matte)
+    own = (np.asarray(Image.open(OUT / f'tex-{ground}.webp').convert('RGB'), np.float32) / 255).mean((0, 1))
+    # Only as light or dark as the game's ground, not recoloured to it: the rock would take the colour cast too.
+    p = np.clip(p * own.mean() / p[m < 8].mean(), 0, 1)
+    rgb = Image.fromarray((p * 255 + .5).astype(np.uint8))
+    cw, ch = p.shape[1] // cols, p.shape[0] // rows
+    for n in range(cols * rows):
+        x0, y0 = (n % cols) * cw, (n // cols) * ch
+        on = m[y0:y0 + ch, x0:x0 + cw] > 28
+        xs, ys = np.nonzero(on.sum(0) > .1 * on.sum(0).max())[0], np.nonzero(on.sum(1) > .1 * on.sum(1).max())[0]
+        s = min(mw / (xs[-1] - xs[0]), mh / (ys[-1] - ys[0]))
+        # The part of the sheet that lands on the picture.
+        left, top = x0 + (xs[0] + xs[-1]) / 2 - ow / 2 / s, y0 + ys[-1] - (oh - 8) / s
+        box = (left, top, left + ow / s, top + oh / s)
+        cut = rgb.transform((ow, oh), Image.EXTENT, box, Image.BICUBIC)
+        a = matte.transform((ow, oh), Image.EXTENT, box, Image.BICUBIC).filter(ImageFilter.GaussianBlur(1.2))
+        a = np.clip(np.asarray(a, np.float32) / 255 * 1.5 - .15, 0, 1)
+        # Nothing of a neighbour on the sheet comes along.
+        cx0, cx1 = (x0 - left) * s, (x0 + cw - left) * s
+        cy0, cy1 = (y0 - top) * s, (y0 + ch - top) * s
+        a[:max(0, int(cy0))] = 0; a[int(min(oh, cy1)):] = 0; a[:, :max(0, int(cx0))] = 0; a[:, int(min(ow, cx1)):] = 0
+        Image.fromarray(np.dstack([np.asarray(cut), (a * 255 + .5).astype(np.uint8)]), 'RGBA').save(OUT / f"{sheet.stem[6:].replace('-', '')}-{n}.webp", quality=92, method=6)
 # The pictures the owner looked through and threw out (2026-12-20): hills that read as hollows, mountains that are wide
 # ridges and massifs and not one compact peak, and half the mesas.
 DISCARD = """knollprairie-2 knollprairie-3 knollprairie-4 knollprairie-5 knollprairie-6 knollprairie-8 knollprairie-9
