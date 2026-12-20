@@ -169,7 +169,7 @@ export const topdownSprites: TileArtLayer = {
     const kind = nameOf(tile.type.id);
     const species = SPECIES[kind];
     if (!species && kind !== 'hills' && kind !== 'mountains') return null;
-    const { step, jitter, sizes, foot, need } = SCATTER[kind] ?? TREES;
+    const { step, jitter, sizes, need } = SCATTER[kind] ?? TREES;
     const salt = species ? 11 : kind === 'hills' ? 12 : 13;
     const { x, y } = tile;
     const like = (dx: number, dy: number) => {
@@ -187,6 +187,8 @@ export const topdownSprites: TileArtLayer = {
         : files([kind === 'mountains' && ground === 'desert' ? 'mesa' : kind.slice(0, -1)]);
     if (list.length === 0) return null;
     const own = knolls.length > 0;
+    // A painted hill is in the middle of its picture, so the picture is placed by its middle.
+    const foot = own && kind === 'hills' ? 0.5 : (SCATTER[kind] ?? TREES).foot;
     const found: { fy: number; p: Placed }[] = [];
     const reach = Math.ceil(jitter) + 1;
     // Where the sprites' feet are, each with a number of its own to pick its looks by. Trees and peaks stand on a
@@ -199,10 +201,10 @@ export const topdownSprites: TileArtLayer = {
       const two = rnd(x, y, 31) < 0.45;
       const at = two
         ? [
-            [0.3, 0.42],
-            [0.68, 0.7],
+            [0.3, own ? 0.36 : 0.42],
+            [0.7, own ? 0.66 : 0.7],
           ]
-        : [[0.5, 0.6]];
+        : [[0.5, own ? 0.52 : 0.6]];
       const mirror = rnd(x, y, 32) < 0.5;
       at.forEach(([u, v], n) =>
         spots.push([
@@ -262,8 +264,8 @@ export const topdownSprites: TileArtLayer = {
         const side = Math.min(fx - x + like(-1, 0), x + 1 - fx + like(1, 0)) + over;
         const fit = Math.min(
           (4 * side * T) / (img.width * (own ? 0.7 : 1)),
-          (2 * (fy - y + like(0, -1) + over) * T) / (img.height * (own ? (kind === 'hills' ? 0.4 : 0.53) : foot)),
-          (2 * (y + 1 - fy + like(0, 1) + over) * T) / (img.height * (1 - foot)),
+          (2 * (fy - y + like(0, -1) + over) * T) / (img.height * (own ? (kind === 'hills' ? 0.25 : 0.53) : foot)),
+          (2 * (y + 1 - fy + like(0, 1) + over) * T) / (img.height * (own && kind === 'hills' ? 0.25 : 1 - foot)),
         );
         size = Math.min(size, Math.floor(fit * 10) / 10);
         if (size < (kind === 'hills' || own ? 0.5 : sizes[0])) continue;

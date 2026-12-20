@@ -327,8 +327,6 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
             covered[i] = Math.max(covered[i], small[i] * (1 - thinning(spread[i], wx0 + 2 * hx, wy0 + 2 * hy, layer)));
         }
     each((i, px, py, o) => {
-      const s = l.from[i];
-      const inner = s < 0 ? 1 : inside(within, px, py);
       let a = l.a[i] < 1 ? Math.max(l.a[i], inside(within, px, py)) : 1;
       const sp = a < 1 ? sample(spread, px, py) : 1;
       if (a === 0 && sp < 0.08) return;
@@ -338,8 +336,9 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
       const t = texAt(px, py);
       for (let k = 0; k < 3; k++) {
         const ground = tex.d[t + k];
-        const col = s < 0 ? ground : sheet.d[s + k] * (1 - inner) + ground * inner;
-        img[o + k] = (img[o + k] * (1 - seep) + ground * seep) * (1 - a) + col * a;
+        // The sheet gives the edge its shape only: its own colours carry a pink rim from the background it was
+        // painted on, which showed as specks round every patch.
+        img[o + k] = (img[o + k] * (1 - seep) + ground * seep) * (1 - a) + ground * a;
       }
     });
   }
