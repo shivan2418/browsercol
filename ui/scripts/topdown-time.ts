@@ -16,16 +16,20 @@ const at = arg('at', '').split(',').map(Number);
 const server = await serveDist();
 const browser = await launchBrowser(browserNames()[0]);
 const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+page.on('pageerror', (e) => console.log('page error:', e.message));
+// The game starts in the Isometric view at full speed; only the switch to Top-down, which is what is timed, is slowed.
+await page.goto(`${server.url}?skipstart&preset=${arg('preset', 'pan-large')}`);
+await waitForResult(page, 900000);
+await new Promise((ok) => setTimeout(ok, 3000));
 if (slow > 1) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow });
 }
-page.on('pageerror', (e) => console.log('page error:', e.message));
-const t0 = Date.now();
-await page.goto(`${server.url}?skipstart&preset=${arg('preset', 'pan-large')}&view=topdown`);
-await waitForResult(page, 900000);
+await page.selectOption('#map-view', 'topdown');
 const stats = () =>
-  page.evaluate(() => (window as unknown as { __td?: { tiles: number; ms: number; slowest: number } }).__td);
+  page.evaluate(
+    () => (window as unknown as { __td?: { tiles: number; plain: number; from: number; to: number } }).__td,
+  );
 let last = -1;
 for (let quiet = 0; quiet < 4;) {
   await new Promise((ok) => setTimeout(ok, 500));
@@ -33,7 +37,10 @@ for (let quiet = 0; quiet < 4;) {
   quiet = s && s.tiles === last ? quiet + 1 : 0;
   last = s?.tiles ?? -1;
 }
-console.log(`cpu x${slow}:`, JSON.stringify(await stats()), `wall ${((Date.now() - t0 - 2000) / 1000).toFixed(1)} s`);
+const end = (await stats())!;
+console.log(
+  `cpu x${slow}: ${end.tiles} tiles, ${end.plain} of them plain, drawn in ${((end.to - end.from) / 1000).toFixed(1)} s`,
+);
 if (at.length === 2) {
   await page.evaluate(
     ([x, y]) => (window as unknown as { fcReveal: (x: number, y: number) => unknown }).fcReveal(x, y),

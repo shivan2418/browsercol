@@ -48,9 +48,10 @@ export interface RiverNet {
   mouths: Map<number, Point>;
   /** What stands for the rivers near each tile that has any within a tile of it, by its index. */
   near: Map<number, string>;
-  /** Whether a tile is water, and whether it is a lake. */
+  /** Whether a tile is water. */
   water(x: number, y: number): boolean;
-  lake(x: number, y: number): boolean;
+  /** The last tiles of the rivers that end in a lake. */
+  lakeMouths: Set<number>;
 }
 
 let net: RiverNet | null = null;
@@ -76,6 +77,8 @@ export function riverNet(
   const mouth = new Map<number, Point>();
   const lakeMouth = new Set<number>();
   for (const [x, y, magnitude, style] of rivers) {
+    // A river does not run through water: where the map has one on a lake, the rivers beside it end in the lake.
+    if (water(x, y)) continue;
     const i = index(x, y);
     pos.set(i, [x + 0.5 + (rnd(x, y, 23) * 2 - 1) * 0.1, y + 0.5 + (rnd(x, y, 24) * 2 - 1) * 0.1]);
     adj.set(i, []);
@@ -99,7 +102,8 @@ export function riverNet(
         // A lake with no sea beside it is not the sea: the river does not flare into it.
         const inland = codes[n] === 'l';
         if (inland) lakeMouth.add(i);
-        const out = inland ? 0.5 : 0.66;
+        // Far enough out to reach the water: a lake's shore is a little inside its tile.
+        const out = inland ? 0.72 : 0.66;
         mouth.set(i, [x + 0.5 + out * dx, y + 0.5 + out * dy]);
         pos.set(i, [x + 0.5 + 0.1 * dx, y + 0.5 + 0.1 * dy]);
       } else if (codes[n] === '?' && !loose.has(i)) loose.set(i, [x + 0.5 + 0.5 * dx, y + 0.5 + 0.5 * dy]);
@@ -149,7 +153,9 @@ export function riverNet(
   const stretches = new Map<number, Stretch[]>();
   for (const a of order) {
     const [here, down, ha, sa] = [pos.get(a)!, parent.get(a), half(a), far.get(a)!];
-    const ups = adj.get(a)!.filter((n) => parent.get(n) === a);
+    // What runs into this tile: the tiles upstream of it, and any other river tile beside it that it is joined to
+    // (two rivers that meet, each with a mouth of its own).
+    const ups = adj.get(a)!.filter((n) => parent.get(n) === a || (n !== down && parent.get(a) !== n));
     let end: Point, hend: number, send: number;
     if (mouth.has(a)) [end, hend, send] = [mouth.get(a)!, ha * (lakeMouth.has(a) ? 1.1 : 2.2), sa - 0.6];
     else if (down != null)
@@ -202,7 +208,7 @@ export function riverNet(
     near.set(i, (s >>> 0).toString(36));
   }
   if (fields.size > 4000) fields.clear();
-  net = { w, h, stretches, mouths: mouth, near, water, lake: (x, y) => codes[index(x, y)] === 'l' };
+  net = { w, h, stretches, mouths: mouth, near, water, lakeMouths: lakeMouth };
   return net;
 }
 
@@ -310,8 +316,7 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
   const [x, y] = [Number(xs), Number(ys)];
   const canvas = Object.assign(document.createElement('canvas'), { width: T, height: T });
   const n = net;
-  // A river that runs through a lake is not seen in it.
-  if (!n || n.lake(x, y)) return canvas;
+  if (!n) return canvas;
   if (!strip) {
     const img = await image('river-strip');
     const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height });
@@ -323,12 +328,15 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
   fields.set(keyOf(n, x, y), f.dist);
   // Where the rivers near here meet the sea: the sea comes a little way up the channel, so the river opens into it.
   const mouths: [number, number][] = [];
+  let intoLake = false;
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
       const m = x + dx >= 0 && x + dx < n.w ? n.mouths.get((y + dy) * n.w + x + dx) : undefined;
       if (m) mouths.push([m[0] * T, m[1] * T]);
+      if (m && n.lakeMouths.has((y + dy) * n.w + x + dx)) intoLake = true;
     }
-  const clear = mouths.length ? await pixels('tex-shallows') : null;
+  // At its mouth a river's water turns to the water it runs into.
+  const clear = mouths.length ? await pixels(intoLake ? 'tex-freshwater' : 'tex-shallows') : null;
   const SEA = clear?.w ?? 1;
   const g = canvas.getContext('2d')!;
   const out = g.createImageData(T, T);
@@ -345,7 +353,10 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
       const water = smooth(1.02, 0.8, edge);
       let salt = 0;
       for (const [mx, my] of mouths)
-        salt = Math.max(salt, smooth(T * 0.75, T * 0.3, Math.hypot(wx * T - mx, wy * T - my)));
+        salt = Math.max(
+          salt,
+          smooth(T * (intoLake ? 0.26 : 0.75), T * (intoLake ? 0.1 : 0.3), Math.hypot(wx * T - mx, wy * T - my)),
+        );
       // Only land is greener beside a river: less and less toward a tile of water.
       const [lu, lv] = [wx - 0.5, wy - 0.5];
       const [lx, ly] = [Math.floor(lu), Math.floor(lv)];
