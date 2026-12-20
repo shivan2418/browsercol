@@ -65,7 +65,7 @@ for name in ['coast'] + GROUNDS[1:]:
 # The sprites, at twice the size they are drawn at on a 64-pixel tile, so they stay sharp zoomed in.
 # A tree 180 pixels tall stands .44 of a tile; hills, mountains and mesas as render_edges.py's SIZE has them.
 for folder, stems, scale in (('trees', ['oak', 'autumn', 'fir', 'boreal', 'jungle', 'palm', 'scrub', 'swamp'], .44 * T / 180),
-                             ('relief', ['hill'], .8 * T / 200), ('relief', ['mountain'], 1.25 * T / 300), ('relief', ['mesa'], T / 230)):
+                             ('relief', ['hill'], .52 * T / 200), ('relief', ['mountain'], 1.25 * T / 300), ('relief', ['mesa'], T / 230)):
     for stem in stems:
         for f in sorted((HERE / 'art' / folder).glob(f'{stem}-*.png')):
             im = Image.open(f).convert('RGBA')

@@ -38,7 +38,7 @@ const SCATTER: Record<string, Scatter> = {
   scrubForest: { ...TREES, step: 0.3 },
   borealForest: { ...TREES, step: 0.22 },
   wetlandForest: { ...TREES, step: 0.22 },
-  hills: { step: 0.42, jitter: 0.4, sizes: [0.7, 1.3], foot: 0.72, need: [0.4, 0.6] },
+  hills: { step: 1, jitter: 0, sizes: [0.85, 1.1], foot: 0.7, need: [0, 0] },
   mountains: { step: 0.6, jitter: 0.4, sizes: [0.75, 1.35], foot: 0.72, need: [0.4, 0.6] },
 };
 /**
@@ -127,7 +127,11 @@ function picture(
     for (let i = 0; i < d.length; i += 4) {
       const p = [0, 1, 2].map((k) => Math.min(255, (d[i + k] * here[k]) / own[k]));
       const grey = (p[0] + p[1] + p[2]) / 3;
-      for (let k = 0; k < 3; k++) d[i + k] = Math.min(255, p[k] * (1 - far) + ((grey * here[k]) / mean) * far);
+      // Half the hill's own colour stays, a little darker than the ground: a hill all in the ground's colour glows.
+      for (let k = 0; k < 3; k++) {
+        const tinted = Math.min(255, p[k] * (1 - far) + ((grey * here[k]) / mean) * far);
+        d[i + k] = 0.94 * (0.5 * d[i + k] + 0.5 * tinted);
+      }
     }
     g.putImageData(data, 0, 0);
   }
@@ -173,53 +177,79 @@ export const topdownSprites: TileArtLayer = {
     if (list.length === 0) return null;
     const found: { fy: number; p: Placed }[] = [];
     const reach = Math.ceil(jitter) + 1;
-    for (let gy = Math.floor(y / step) - reach; gy <= Math.floor((y + 1) / step) + reach; gy++)
-      for (let gx = Math.floor(x / step) - reach; gx <= Math.floor((x + 1) / step) + reach; gx++) {
-        const fx = (gx + (rnd(gx, gy, salt) * 2 - 1) * jitter) * step;
-        const fy = (gy + (rnd(gx, gy, salt + 20) * 2 - 1) * jitter) * step;
-        if (fx < x || fx >= x + 1 || fy < y || fy >= y + 1) continue;
-        // How much of its own kind is round the sprite: 1 well inside, a half at the edge of another kind's tile.
-        const [u, v] = [fx - x - 0.5, fy - y - 0.5];
-        const [sx, sy, wx, wy] = [Math.sign(u), Math.sign(v), Math.abs(u), Math.abs(v)];
-        let soft =
-          (1 - wx) * (1 - wy) + wx * (1 - wy) * like(sx, 0) + (1 - wx) * wy * like(0, sy) + wx * wy * like(sx, sy);
-        // Big woods have clearings and thin patches.
-        if (species)
-          soft *= 0.25 + 0.75 * smooth(-0.8, -0.3, noise(fx / 2.5, fy / 2.5, 81) + 0.45 * noise(fx / 7, fy / 7, 82));
-        // Trees stay off a river, and off the strip just south of it that their crowns would hide; peaks off its water.
-        let clear = riverDistance(fx, fy);
-        if (clear < 1 && species)
-          for (let k = 2; k < T * 0.4; k += 2) clear = Math.min(clear, riverDistance(fx, fy - k / T) + (k * 0.12) / T);
-        soft *= species ? smooth(0.02, 0.1, clear) : smooth(0, 0.16, clear);
-        if (soft < need[0] + (need[1] - need[0]) * rnd(gx, gy, salt + 40)) continue;
-        const name = list[Math.floor(rnd(gx, gy, salt + 60) * list.length)];
-        const size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(gx, gy, salt + 80) * SIZES)) / (SIZES - 1);
-        const pic = picture(
-          name,
-          size,
-          rnd(gx, gy, salt + 100) < 0.5,
-          species ? null : ground,
-          kind === 'hills',
-          !species,
-          foot,
-        );
-        // Nothing stands in water: not a tree's foot, nor the lower half of a hill or a peak.
-        const [half, up, below] = species
-          ? [(pic.width * 0.25) / T, 0.04, 0.04]
-          : [(pic.width * 0.38) / T, (pic.height * foot * 0.55) / T, (pic.height * (1 - foot) * 0.7) / T];
-        let wet = false;
-        for (const ax of [fx - half, fx, fx + half])
-          for (const ay of [fy - up, fy, fy + below]) if (waterAt(Math.floor(ax), Math.floor(ay))) wet = true;
-        if (wet) continue;
-        found.push({
-          fy,
-          p: {
-            pic,
-            x: Math.round(origin[0] + (fx - x) * T - pic.width / 2),
-            y: Math.round(origin[1] + (fy - y) * T - pic.height * foot),
-          },
-        });
-      }
+    // Where the sprites' feet are, each with a number of its own to pick its looks by. Trees and peaks stand on a
+    // grid that runs across the map; a hill tile has one hill or two of its own, each a separate rise.
+    const spots: [number, number, number, number][] = [];
+    if (kind === 'hills') {
+      const two = rnd(x, y, 31) < 0.45;
+      const at = two
+        ? [
+            [0.3, 0.42],
+            [0.68, 0.7],
+          ]
+        : [[0.5, 0.6]];
+      const mirror = rnd(x, y, 32) < 0.5;
+      at.forEach(([u, v], n) =>
+        spots.push([
+          x + (mirror ? 1 - u : u) + (rnd(x, y, 33 + n) * 2 - 1) * 0.07,
+          y + v + (rnd(x, y, 36 + n) * 2 - 1) * 0.06,
+          x * 2 + n,
+          y,
+        ]),
+      );
+    } else
+      for (let gy = Math.floor(y / step) - reach; gy <= Math.floor((y + 1) / step) + reach; gy++)
+        for (let gx = Math.floor(x / step) - reach; gx <= Math.floor((x + 1) / step) + reach; gx++)
+          spots.push([
+            (gx + (rnd(gx, gy, salt) * 2 - 1) * jitter) * step,
+            (gy + (rnd(gx, gy, salt + 20) * 2 - 1) * jitter) * step,
+            gx,
+            gy,
+          ]);
+    for (const [fx, fy, gx, gy] of spots) {
+      if (fx < x || fx >= x + 1 || fy < y || fy >= y + 1) continue;
+      // How much of its own kind is round the sprite: 1 well inside, a half at the edge of another kind's tile.
+      const [u, v] = [fx - x - 0.5, fy - y - 0.5];
+      const [sx, sy, wx, wy] = [Math.sign(u), Math.sign(v), Math.abs(u), Math.abs(v)];
+      let soft =
+        (1 - wx) * (1 - wy) + wx * (1 - wy) * like(sx, 0) + (1 - wx) * wy * like(0, sy) + wx * wy * like(sx, sy);
+      // Big woods have clearings and thin patches.
+      if (species)
+        soft *= 0.25 + 0.75 * smooth(-0.8, -0.3, noise(fx / 2.5, fy / 2.5, 81) + 0.45 * noise(fx / 7, fy / 7, 82));
+      // Trees stay off a river, and off the strip just south of it that their crowns would hide; peaks off its water.
+      let clear = riverDistance(fx, fy);
+      if (clear < 1 && species)
+        for (let k = 2; k < T * 0.4; k += 2) clear = Math.min(clear, riverDistance(fx, fy - k / T) + (k * 0.12) / T);
+      soft *= species ? smooth(0.02, 0.1, clear) : smooth(0, 0.16, clear);
+      if (kind === 'hills' ? clear < 0.08 : soft < need[0] + (need[1] - need[0]) * rnd(gx, gy, salt + 40)) continue;
+      const name = list[Math.floor(rnd(gx, gy, salt + 60) * list.length)];
+      const size = sizes[0] + ((sizes[1] - sizes[0]) * Math.floor(rnd(gx, gy, salt + 80) * SIZES)) / (SIZES - 1);
+      const pic = picture(
+        name,
+        size,
+        rnd(gx, gy, salt + 100) < 0.5,
+        species ? null : ground,
+        kind === 'hills',
+        !species,
+        foot,
+      );
+      // Nothing stands in water: not a tree's foot, nor the lower half of a hill or a peak.
+      const [half, up, below] = species
+        ? [(pic.width * 0.25) / T, 0.04, 0.04]
+        : [(pic.width * 0.38) / T, (pic.height * foot * 0.55) / T, (pic.height * (1 - foot) * 0.7) / T];
+      let wet = false;
+      for (const ax of [fx - half, fx, fx + half])
+        for (const ay of [fy - up, fy, fy + below]) if (waterAt(Math.floor(ax), Math.floor(ay))) wet = true;
+      if (wet) continue;
+      found.push({
+        fy,
+        p: {
+          pic,
+          x: Math.round(origin[0] + (fx - x) * T - pic.width / 2),
+          y: Math.round(origin[1] + (fy - y) * T - pic.height * foot),
+        },
+      });
+    }
     return found.sort((a, b) => a.fy - b.fy).map((f) => f.p);
   },
 };
