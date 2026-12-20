@@ -59,6 +59,15 @@ if (at.length === 2)
       return rows;
     }, at),
   );
+await page.mouse.move(503, 371);
+await page.waitForTimeout(300);
+console.log(
+  'tile under the pointer:',
+  await page
+    .locator('#tile-at')
+    .textContent()
+    .catch(() => null),
+);
 console.log('tree sprites placed:', await page.evaluate(() => (globalThis as { __tdTrees?: number }).__tdTrees));
 // --find hg: where tiles of the first ground code have a tile of the second beside them.
 if (arg('find', '')) {

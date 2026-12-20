@@ -1247,7 +1247,7 @@ function renderSide() {
       <TooltipLayer />
       <Side
         {...side}
-        mapView={{ kind: currentView(), set: setMapView, markers, setMarkers }}
+        mapView={{ kind: currentView(), set: setMapView, markers, setMarkers, at: view.hover ?? view.tapped }}
         debug={
           debug
             ? { at: cursor(view)?.at ?? null, note: debugNote, request: debugRequest, skipTurns: debugSkip, resetSave }

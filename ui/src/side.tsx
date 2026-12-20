@@ -44,6 +44,8 @@ export interface SideProps {
     /** The debug test layer of art placed by rule (#535): a marker at each explored tile's middle. */
     markers: boolean;
     setMarkers: (on: boolean) => void;
+    /** The tile under the pointer (on touch, last tapped): its x,y is shown, to name a tile by. */
+    at?: readonly [number, number] | null;
   };
   /** The debug menu, in debug mode (`?debug`) only: with none, it is not drawn. */
   debug?: DebugMenuProps;
@@ -153,6 +155,12 @@ export function Side({
             />{' '}
             Test layer
           </label>
+          {mapView.at && (
+            <>
+              {' '}
+              Tile <b id="tile-at">{mapView.at.join(',')}</b>
+            </>
+          )}
         </div>
       )}
       {debug && <DebugMenu {...debug} />}
