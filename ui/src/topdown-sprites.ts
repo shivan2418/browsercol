@@ -352,3 +352,13 @@ export const topdownSprites: TileArtLayer = {
 };
 
 if (paintedGround()) registerTileArt(topdownSprites);
+
+/** With `?tdxy` in the address every tile, water too, says its x,y, so that a tile in a screenshot can be named. */
+if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('tdxy')) {
+  const inner = topdownSprites.at.bind(topdownSprites);
+  topdownSprites.at = (c) => {
+    const placed = inner(c) ?? [];
+    if (currentView() !== 'topdown' || !paintedGround()) return placed.length ? placed : null;
+    return [...placed, { pic: label([`${c.tile.x},${c.tile.y}`], '#fff'), x: c.origin[0], y: c.origin[1] + 2 }];
+  };
+}
