@@ -16,7 +16,9 @@ LAY = Path('/home/emil/freecol-online-worktrees/proto-topdown-style-a/tools/prot
 T, G, TILES = 64, 10, 6
 GROUNDS = ['desert', 'tundra', 'plains', 'prairie', 'savannah', 'grassland', 'marsh', 'swamp', 'arctic']
 WATER = ['ocean', 'highSeas', 'lake']
-TINT = {'plains': (.35, (1.05, 1.12, 1.1)), 'swamp': (0, (1.1, 1.1, 1.1))}
+# Prairie is the greener and paler of the two yellow grounds, savannah the drier and redder one.
+TINT = {'plains': (.35, (1.05, 1.12, 1.1)), 'swamp': (0, (1.1, 1.1, 1.1)),
+        'prairie': (.08, (.92, 1.03, 1.12)), 'savannah': (.1, (1.02, .93, .84))}
 
 
 def tint(name, a):
@@ -43,6 +45,33 @@ def key(sheet):
     return f - spill, np.minimum(np.clip((alpha - .25) / .6, 0, 1), 1 - smooth(.05, .28, x))
 
 
+def mainland(alpha, least=700):
+    """1 where a ground's edge sheet is part of the ground itself, 0 on the loose tufts painted off its edge: in the
+    game those lie round a patch like drops of spilled paint."""
+    solid = alpha > .35
+    lab = np.zeros(solid.shape, np.int32)
+    keep = np.zeros(solid.shape, bool)
+    n = 0
+    for sy, sx in zip(*np.nonzero(solid)):
+        if lab[sy, sx]:
+            continue
+        n += 1
+        stack, piece = [(sy, sx)], []
+        lab[sy, sx] = n
+        while stack:
+            y, x = stack.pop()
+            piece.append((y, x))
+            for ny, nx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if 0 <= ny < lab.shape[0] and 0 <= nx < lab.shape[1] and solid[ny, nx] and not lab[ny, nx]:
+                    lab[ny, nx] = n
+                    stack.append((ny, nx))
+        if len(piece) >= least:
+            ys, xs = zip(*piece)
+            keep[ys, xs] = True
+    grown = Image.fromarray((keep * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(1))
+    return np.asarray(grown, np.float32) / 255
+
+
 def save(rgb, alpha, name):
     a = np.dstack([np.clip(rgb, 0, 1), np.clip(alpha, 0, 1)[..., None]]) if alpha is not None else np.clip(rgb, 0, 1)
     Image.fromarray((a * 255 + .5).astype(np.uint8)).save(OUT / name, quality=92, method=6)
@@ -61,6 +90,8 @@ for name in ['coast'] + GROUNDS[1:]:
     sheet = Image.open(HERE / 'art' / f'edge-{name}.png').resize((G * T, G * T), Image.LANCZOS)
     rgb, a = key(sheet)
     rgb = tint(name, rgb)
+    if name != 'coast':
+        a = a * mainland(a)
     save(rgb, a, f'edge-{name}.webp')
 # The sprites, at twice the size they are drawn at on a 64-pixel tile, so they stay sharp zoomed in.
 # A tree 180 pixels tall stands .44 of a tile; hills, mountains and mesas as render_edges.py's SIZE has them.
