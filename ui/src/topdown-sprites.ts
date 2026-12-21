@@ -446,9 +446,9 @@ export const topdownSprites: TileArtLayer = {
       const [sx, sy, wx, wy] = [Math.sign(u), Math.sign(v), Math.abs(u), Math.abs(v)];
       let soft =
         (1 - wx) * (1 - wy) + wx * (1 - wy) * like(sx, 0) + (1 - wx) * wy * like(0, sy) + wx * wy * like(sx, sy);
-      // In a clearing the loose trees thin out toward its middle.
+      // In a clearing the loose trees thin out toward its middle, but still stand on every tile: it is a wood.
       if (species && !cored)
-        soft *= 0.2 + 0.8 * smooth(-0.8, -0.3, noise(fx / 2.5, fy / 2.5, 81) + 0.45 * noise(fx / 7, fy / 7, 82));
+        soft *= 0.35 + 0.65 * smooth(-0.8, -0.3, noise(fx / 2.5, fy / 2.5, 81) + 0.45 * noise(fx / 7, fy / 7, 82));
       // Trees stay off a river, and off the strip just south of it that their crowns would hide; peaks off its water.
       let clear = riverDistance(fx, fy);
       if (clear < 1 && species)
