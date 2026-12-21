@@ -1274,6 +1274,8 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
  */
 /** How far off the screen, in map pixels, a river tile still counts as shown. */
 const FLOW_PAD = 128;
+/** ?tdsurf=0 leaves the surf out, to see what it costs. */
+const SURF = new URLSearchParams(globalThis.location?.search ?? '').get('tdsurf') !== '0';
 
 export const waterMotion = (terrain: TerrainAnimation): { rivers: boolean } | null =>
   terrain === 'off' ? null : { rivers: terrain === 'all' };
@@ -2422,7 +2424,7 @@ export function mapDrawer(
         }
       }
       // The surf along the coasts of the Top-down view, which alone has a river network.
-      const coast = net ? latestMap() : null;
+      const coast = net && SURF ? latestMap() : null;
       const coastKey = coast ? `${coast.w}:${coast.codes}` : '';
       if (water?.surf && surfKey !== coastKey) {
         surfKey = coastKey;

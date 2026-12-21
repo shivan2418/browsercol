@@ -195,7 +195,11 @@ export function shadeCodes(
  * a few tiles, nearer land counting more. The sea takes its colour from it. Where no land is near it is '-'.
  */
 export function warmthCodes(codes: string, w: number, h: number): string {
-  if (warm && warm.codes === codes && warm.w === w) return warm.out;
+  if (warm && warm.w === w && warm.codes === codes) {
+    // Keep the newest string: against itself the next comparison is by identity, not letter by letter.
+    warm.codes = codes;
+    return warm.out;
+  }
   const R = 4;
   const weight: number[] = [];
   for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) weight.push(Math.exp(-(dx * dx + dy * dy) / 8));

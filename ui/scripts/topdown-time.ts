@@ -26,7 +26,7 @@ if (process.argv.includes('--still'))
   );
 // The game starts in the Isometric view at full speed; only the switch to Top-down, which is what is timed, is slowed.
 await page.goto(
-  `${server.url}?skipstart&preset=${arg('preset', 'pan-large')}${process.argv.includes('--grid') ? '&tdgrid' : ''}${process.argv.includes('--tour') ? '&tdlabel' : ''}${arg('map', '') ? `&map=${arg('map', '')}` : ''}${process.argv.includes('--label') ? '&tdlabel' : ''}${process.argv.includes('--xy') ? '&tdxy' : ''}${arg('core', '') ? `&tdcore=${arg('core', '')}` : ''}${arg('ranges', '') ? `&tdranges=${arg('ranges', '')}` : ''}${arg('sample', '') ? `&tdsample=${arg('sample', '')}` : ''}${arg('river', '') ? `&tdriver=${arg('river', '')}` : ''}`,
+  `${server.url}?skipstart&preset=${arg('preset', 'pan-large')}${process.argv.includes('--grid') ? '&tdgrid' : ''}${process.argv.includes('--tour') ? '&tdlabel' : ''}${arg('map', '') ? `&map=${arg('map', '')}` : ''}${process.argv.includes('--label') ? '&tdlabel' : ''}${process.argv.includes('--xy') ? '&tdxy' : ''}${arg('core', '') ? `&tdcore=${arg('core', '')}` : ''}${arg('ranges', '') ? `&tdranges=${arg('ranges', '')}` : ''}${arg('sample', '') ? `&tdsample=${arg('sample', '')}` : ''}${arg('river', '') ? `&tdriver=${arg('river', '')}` : ''}${arg('surf', '') === 'off' ? '&tdsurf=0' : ''}`,
 );
 await waitForResult(page, 900000);
 await new Promise((ok) => setTimeout(ok, 3000));
