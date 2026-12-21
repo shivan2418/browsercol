@@ -30,26 +30,43 @@ in vec2 vClock;
 in float vAA;
 out vec4 finalColor;
 uniform sampler2D uChannel;
+float hash(vec2 p) {
+  p = fract(p * vec2(0.1031, 0.1030));
+  p += dot(p, p.yx + 33.33);
+  return fract((p.x + p.y) * p.x);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 u = fract(p);
+  u = u*u*(3.0 - 2.0*u);
+  return mix(mix(hash(i), hash(i + vec2(1.0,0.0)), u.x), mix(hash(i + vec2(0.0,1.0)), hash(i + vec2(1.0,1.0)), u.x), u.y);
+}
 void main() {
   vec4 f = texture(uChannel, vUV);
-  float d = (255.0*f.r - 128.0)/16.0;
-  if (d > 5.0) discard;
+  // Brushwork, fixed to the map: a soft one a few pixels across and a fine one.
+  float soft = vnoise(vMap / 7.0);
+  float fine = vnoise(vMap / 2.2 + 31.0);
+  // The bank is uneven, as the lakes' shores are: never a ruled line.
+  float d = (255.0*f.r - 128.0)/16.0 + 1.5*(soft - 0.5) + 0.7*(fine - 0.5);
+  if (d > 6.0) discard;
   float water = 1.0 - smoothstep(-vAA, vAA, d);
-  // The water is painted like the ground and the lakes: a muted blue-green, lighter toward the banks, mottled as
-  // by a brush. No outline: the ground beside it is only a little darker, as wet soil.
-  float slow = sin(dot(vMap, vec2(0.21,0.13))) * sin(dot(vMap, vec2(-0.09,0.27)));
-  float fine = sin(dot(vMap, vec2(0.83,0.47)) + 2.0*slow) * sin(dot(vMap, vec2(-0.52,0.71)) - 1.3*slow);
-  float depth = smoothstep(0.2, -2.6, d);
-  vec3 col = mix(vec3(0.34,0.56,0.56), vec3(0.20,0.44,0.50), depth);
-  col += 0.03*slow + 0.02*fine;
-  // What moves: faint glints that drift downstream, unevenly spaced and broken up, never a row of bright bands.
+  // The lakes' water: pale clear shallows along the bank, darker out in the middle.
+  float depth = smoothstep(-0.2, -2.8, d);
+  vec3 col = mix(vec3(0.33,0.63,0.61), vec3(0.12,0.45,0.49), depth);
+  col *= 0.94 + 0.12*soft;
+  // What moves, downstream: strokes that lie along the current and break up, and a few glints out in the middle.
   vec2 phase = f.gb * 2.0 - 1.0;
   float wave = dot(phase, vClock);
-  float glint = smoothstep(1.0, 1.7, wave + 0.95*slow + 0.5*fine) * depth;
-  col += 0.075*glint + 0.012*wave;
-  col = mix(col, vec3(0.26,0.60,0.66), 1.0-f.a);
-  float edge = 0.2 * (1.0 - smoothstep(0.0, 2.6 + vAA, d)) * (1.0-water) * f.a;
-  finalColor = vec4(col*water + vec3(0.16,0.14,0.08)*edge, water+edge)*f.a;
+  float lines = sin(2.4*d + 5.0*soft);
+  float stroke = lines * smoothstep(-0.2, 0.9, wave + 1.2*(fine - 0.5));
+  col += 0.045*stroke*depth;
+  float glint = smoothstep(1.15, 1.6, wave + 0.9*(soft - 0.5) + 0.9*fine) * depth;
+  col += 0.16*glint;
+  // Into a lake or the sea the river takes that water's colour as it fades.
+  col = mix(col, vec3(0.22,0.66,0.70), 1.0-f.a);
+  // The ground beside it is damp: darker, most at the water, gone a few pixels off.
+  float damp = 0.3 * (1.0 - smoothstep(0.0, 3.2 + vAA, d)) * (1.0-water) * f.a;
+  finalColor = vec4(col*water + vec3(0.13,0.11,0.06)*damp, water+damp)*f.a;
 }`;
 
 export function topCurrent(net: RiverNet, max: number) {

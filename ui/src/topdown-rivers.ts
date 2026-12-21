@@ -97,7 +97,8 @@ export function riverNet(
         const inland = codes[n] === 'l';
         if (inland) lakeMouth.add(i);
         // Far enough out to reach the water: a lake's shore is a little inside its tile.
-        const out = inland ? 0.6 : 0.92;
+        // Into the sea it runs on across the beach, which lies inside the sea's tile, to the water beyond it.
+        const out = inland ? 0.6 : 1.2;
         mouth.set(i, [x + 0.5 + out * dx, y + 0.5 + out * dy]);
         pos.set(i, [x + 0.5 + 0.1 * dx, y + 0.5 + 0.1 * dy]);
       } else if (codes[n] === '?' && !loose.has(i)) loose.set(i, [x + 0.5 + 0.5 * dx, y + 0.5 + 0.5 * dy]);
@@ -151,7 +152,7 @@ export function riverNet(
     // (two rivers that meet, each with a mouth of its own).
     const ups = adj.get(a)!.filter((n) => parent.get(n) === a || (n !== down && parent.get(a) !== n));
     let end: Point, hend: number, send: number;
-    if (mouth.has(a)) [end, hend, send] = [mouth.get(a)!, ha * (lakeMouth.has(a) ? 1 : 1.7), sa - 0.6];
+    if (mouth.has(a)) [end, hend, send] = [mouth.get(a)!, ha * (lakeMouth.has(a) ? 1 : 2.4), sa - 0.6];
     else if (down != null)
       [end, hend, send] = [mid(here, pos.get(down)!), (ha + half(down)) / 2, (sa + far.get(down)!) / 2];
     else if (loose.has(a)) [end, hend, send] = [loose.get(a)!, ha, sa - 0.5];
@@ -162,6 +163,12 @@ export function riverNet(
     if (mouth.has(a) && down != null) {
       const hd = (ha + half(down)) / 2;
       const branch = mid(here, pos.get(down)!);
+      if (ups.length === 0) {
+        // Nothing else runs into it: an arm of the river beside it, which bends through this tile and out.
+        list.push({ from: branch, via: here, to: end, widths: [hd, ha, hend], far: [sa + 0.5, send] });
+        stretches.set(a, list);
+        continue;
+      }
       list.push({
         from: here,
         via: mid(here, branch),
@@ -308,7 +315,7 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
           const driftX = 5 * noise(fx / 0.52, fy / 0.52, 94) + 1.8 * noise(fx / 0.21, fy / 0.21, 95);
           const driftY = 5 * noise(fx / 0.52, fy / 0.52, 96) + 1.8 * noise(fx / 0.21, fy / 0.21, 97);
           // Fade each arm along its own centreline. Two mouths can share a sea tile.
-          const opacity = outlet ? smooth(lake ? 7 : 2, lake ? 17 : 24, Math.hypot(qx - bx, qy - by)) : 1;
+          const opacity = outlet ? smooth(lake ? 7 : 2, lake ? 17 : 15, Math.hypot(qx - bx, qy - by)) : 1;
           stamp(qx + driftX, qy + driftY, wide * T, s * T, tx, ty, opacity);
         }
       }
