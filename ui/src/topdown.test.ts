@@ -55,6 +55,17 @@ it('feeds both outlets at the same point when a tributary enters a delta', () =>
   ).toHaveLength(2);
 });
 
+it('cuts both beaches when a single river tile drains north and east', () => {
+  const n = riverNet(3, 2, 'aoaaao', [
+    [0, 1, 1, '0100'],
+    [1, 1, 2, '2201'],
+  ]);
+  const { positions } = riverAtlas(n, 512)!;
+  const corners = positions.flatMap((x, i) => (i % 8 === 0 ? [[x, positions[i + 1]]] : []));
+  expect(corners).toContainEqual([64, 0]);
+  expect(corners).toContainEqual([128, 64]);
+});
+
 it('shares bank and current samples on both sides of a river crossing', () => {
   const n = riverNet(3, 1, 'aao', [
     [0, 0, 1, '0100'],

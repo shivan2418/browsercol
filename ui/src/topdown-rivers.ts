@@ -40,13 +40,13 @@ export interface RiverNet {
   /** The stretches of each river tile, by its index. */
   stretches: Map<number, Stretch[]>;
   /** Where each river meets the sea or a lake, by its last tile's index. */
-  mouths: Map<number, Point>;
+  mouths: Map<number, Point[]>;
   /** What stands for the rivers near each tile that has any within a tile of it, by its index. */
   near: Map<number, string>;
   /** Whether a tile is water. */
   water(x: number, y: number): boolean;
-  /** The last tiles of the rivers that end in a lake. */
-  lakeMouths: Set<number>;
+  /** Outlet endpoints in lakes. */
+  lakeMouths: Set<Point>;
 }
 
 let net: RiverNet | null = null;
@@ -69,8 +69,8 @@ export function riverNet(
   const adj = new Map<number, number[]>();
   const major = new Map<number, boolean>();
   const styles = new Map<number, string>();
-  const mouth = new Map<number, Point>();
-  const lakeMouth = new Set<number>();
+  const mouth = new Map<number, Point[]>();
+  const lakeMouth = new Set<Point>();
   for (const [x, y, magnitude, style] of rivers) {
     // A river does not run through water: where the map has one on a lake, the rivers beside it end in the lake.
     if (water(x, y)) continue;
@@ -93,15 +93,18 @@ export function riverNet(
           adj.get(i)!.push(n);
           adj.get(n)!.push(i);
         }
-      } else if (water(nx, ny) && !mouth.has(i)) {
+      } else if (water(nx, ny)) {
         // A lake with no sea beside it is not the sea: the river does not flare into it.
         const inland = codes[n] === 'l';
-        if (inland) lakeMouth.add(i);
         // Far enough out to reach the water: a lake's shore is a little inside its tile.
         // Into the sea it runs on across the beach, which lies inside the sea's tile, to the water beyond it.
-        const out = inland ? 0.6 : 1.08;
-        mouth.set(i, [x + 0.5 + out * dx, y + 0.5 + out * dy]);
-        pos.set(i, [x + 0.5 + 0.1 * dx, y + 0.5 + 0.1 * dy]);
+        const out = inland ? 0.6 : 0.76;
+        const tip: Point = [x + 0.5 + out * dx, y + 0.5 + out * dy];
+        if (inland) lakeMouth.add(tip);
+        const tips = mouth.get(i) ?? [];
+        tips.push(tip);
+        mouth.set(i, tips);
+        if (tips.length === 1) pos.set(i, [x + 0.5 + 0.1 * dx, y + 0.5 + 0.1 * dy]);
       } else if (codes[n] === '?' && !loose.has(i)) loose.set(i, [x + 0.5 + 0.5 * dx, y + 0.5 + 0.5 * dy]);
     });
   }
@@ -153,7 +156,9 @@ export function riverNet(
     // (two rivers that meet, each with a mouth of its own).
     const ups = adj.get(a)!.filter((n) => parent.get(n) === a || (n !== down && parent.get(a) !== n));
     let end: Point, hend: number, send: number;
-    if (mouth.has(a)) [end, hend, send] = [mouth.get(a)!, ha * (lakeMouth.has(a) ? 1 : 2.8), sa - 0.6];
+    const tips = mouth.get(a) ?? [];
+    const lip = (tip: Point) => (lakeMouth.has(tip) ? ha : ha * 1.6);
+    if (tips.length) [end, hend, send] = [tips[0], lip(tips[0]), sa - 0.6];
     else if (down != null)
       [end, hend, send] = [mid(here, pos.get(down)!), (ha + half(down)) / 2, (sa + far.get(down)!) / 2];
     else if (loose.has(a)) [end, hend, send] = [loose.get(a)!, ha, sa - 0.5];
@@ -161,23 +166,26 @@ export function riverNet(
     const list: Stretch[] = [];
     const [x, y] = [a % w, Math.floor(a / w)];
     // A tile that runs out into water and is joined to a river running on elsewhere: its water goes both ways.
-    if (mouth.has(a) && down != null) {
-      const hd = (ha + half(down)) / 2;
-      const branch = mid(here, pos.get(down)!);
-      if (ups.length === 0) {
-        // Nothing else runs into it: an arm of the river beside it, which bends through this tile and out.
-        list.push({ from: branch, via: here, to: end, widths: [hd, ha, hend], far: [sa + 0.5, send] });
-        stretches.set(a, list);
-        continue;
+    if (tips.length > 1 || (tips.length && down != null)) {
+      if (down != null) {
+        const hd = (ha + half(down)) / 2;
+        const branch = mid(here, pos.get(down)!);
+        if (ups.length === 0 && tips.length === 1) {
+          // Nothing else runs into it: an arm of the river beside it, which bends through this tile and out.
+          list.push({ from: branch, via: here, to: end, widths: [hd, ha, hend], far: [sa + 0.5, send] });
+          stretches.set(a, list);
+          continue;
+        }
+        list.push({
+          from: here,
+          via: mid(here, branch),
+          to: branch,
+          widths: [ha, (ha + hd) / 2, hd],
+          far: [sa, (sa + far.get(down)!) / 2],
+        });
       }
-      list.push({
-        from: here,
-        via: mid(here, branch),
-        to: branch,
-        widths: [ha, (ha + hd) / 2, hd],
-        far: [sa, (sa + far.get(down)!) / 2],
-      });
-      list.push({ from: here, via: mid(here, end), to: end, widths: [ha, ha, hend], far: [sa, send] });
+      for (const tip of tips)
+        list.push({ from: here, via: mid(here, tip), to: tip, widths: [ha, ha, lip(tip)], far: [sa, send] });
       // A control point need not lie on the curve. End each tributary at the actual fork.
       for (const n of ups) {
         const from = mid(here, pos.get(n)!);
@@ -309,9 +317,10 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
   };
   // Where rivers near this tile run into the sea, in pixels.
   const ends: Point[] = [];
-  for (const [tile, at] of n.mouths)
-    if (!n.lakeMouths.has(tile) && Math.abs(at[0] - x - 0.5) < 4 && Math.abs(at[1] - y - 0.5) < 4)
-      ends.push([at[0] * T, at[1] * T]);
+  for (const tips of n.mouths.values())
+    for (const at of tips)
+      if (!n.lakeMouths.has(at) && Math.abs(at[0] - x - 0.5) < 4 && Math.abs(at[1] - y - 0.5) < 4)
+        ends.push([at[0] * T, at[1] * T]);
   const seaward = (qx: number, qy: number) => {
     let near = 1e9;
     for (const e of ends) near = Math.min(near, Math.hypot(qx - e[0], qy - e[1]));
@@ -323,8 +332,8 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
       if (x + dx < 0 || y + dy < 0 || x + dx >= n.w || y + dy >= n.h) continue;
       const tile = (y + dy) * n.w + x + dx;
       for (const st of n.stretches.get(tile) ?? []) {
-        const outlet = st.to === n.mouths.get(tile);
-        const lake = n.lakeMouths.has(tile);
+        const outlet = n.mouths.get(tile)?.includes(st.to);
+        const lake = n.lakeMouths.has(st.to);
         const [ax, ay, cx, cy, bx, by] = [...st.from, ...st.via, ...st.to].map((v) => v * T);
         const steps =
           Math.ceil((Math.hypot(cx - ax, cy - ay) + Math.hypot(bx - cx, by - cy)) / (size === T ? 2 : 0.8)) + 1;
@@ -420,17 +429,19 @@ export function riverAtlas(n: RiverNet, max: number) {
   const tiles = new Set(n.stretches.keys());
   // The water a river enters, and for the sea the water round that: its fan spreads over them.
   const map = latestMap();
-  for (const [tile, [x, y]] of n.mouths) {
-    const [mx, my] = [Math.floor(x), Math.floor(y)];
-    tiles.add(my * n.w + mx);
-    if (n.lakeMouths.has(tile) || !map) continue;
-    for (let dy = -1; dy <= 1; dy++)
-      for (let dx = -1; dx <= 1; dx++) {
-        const [ax, ay] = [mx + dx, my + dy];
-        if (ax >= 0 && ay >= 0 && ax < n.w && ay < n.h && 'os'.includes(map.codes[ay * n.w + ax]))
-          tiles.add(ay * n.w + ax);
-      }
-  }
+  for (const tips of n.mouths.values())
+    for (const tip of tips) {
+      const [x, y] = tip;
+      const [mx, my] = [Math.floor(x), Math.floor(y)];
+      tiles.add(my * n.w + mx);
+      if (n.lakeMouths.has(tip) || !map) continue;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const [ax, ay] = [mx + dx, my + dy];
+          if (ax >= 0 && ay >= 0 && ax < n.w && ay < n.h && 'os'.includes(map.codes[ay * n.w + ax]))
+            tiles.add(ay * n.w + ax);
+        }
+    }
   const size = T + 1;
   const span = Math.ceil(Math.sqrt(tiles.size));
   const cols = span * size;
@@ -546,9 +557,11 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
   let intoLake = false;
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
-      const m = x + dx >= 0 && x + dx < n.w ? n.mouths.get((y + dy) * n.w + x + dx) : undefined;
-      if (m) mouths.push([m[0] * T, m[1] * T]);
-      if (m && n.lakeMouths.has((y + dy) * n.w + x + dx)) intoLake = true;
+      if (x + dx < 0 || x + dx >= n.w) continue;
+      for (const m of n.mouths.get((y + dy) * n.w + x + dx) ?? []) {
+        mouths.push([m[0] * T, m[1] * T]);
+        if (n.lakeMouths.has(m)) intoLake = true;
+      }
     }
   // At its mouth a river's water turns to the water it runs into.
   const clear = mouths.length ? await pixels(intoLake ? 'tex-freshwater' : 'tex-shallows') : null;
