@@ -119,15 +119,17 @@ void main() {
     bank = vec3(0.07,0.18,0.30);
     bankA = 0.85*(1.0 - smoothstep(0.6, 1.5 + vAA, d));
   }
-  float water = 1.0 - smoothstep(-vAA, vAA, d);
-  // Islands of sand out in the middle, where an arm has grown wide before the sea.
-  float island = smoothstep(0.56, 0.74, vnoise(vMap / 10.0 + 40.0)) * smoothstep(-6.6, -7.6, d) * smoothstep(0.75, 0.98, f.a) * (1.0 - smoothstep(0.75, 0.95, sea));
-  col = mix(col, vec3(0.66,0.58,0.40) * (0.85 + 0.3*fine), 0.8*island);
-  // Into a lake or the sea the river takes that water's colour as it fades.
-  // Toward the sea the river grows lighter, little by little, to the colour of the shallows it runs into; there
-  // it fans out and thins away.
-  col = mix(col, vec3(0.22,0.63,0.68) * (0.95 + 0.1*soft), smoothstep(0.0, 1.0, sea) * 0.92);
-  bankA *= 1.0 - 0.8*sea;
+  float feather = vAA + 2.8*smoothstep(0.62,1.0,sea);
+  float water = 1.0 - smoothstep(-feather, feather, d);
+  // A deeper thread through pale shallows, with the same moving glints as upstream.
+  float tide = sea*sea;
+  float shelf = smoothstep(-6.0, 0.0, d + 2.0*(wide-0.5));
+  vec3 clear = mix(vec3(0.13,0.62,0.71), vec3(0.42,0.82,0.75), shelf);
+  clear *= 0.79 + 0.25*soft + 0.14*fine + 0.06*wave;
+  col = mix(col, clear, 0.48*sea+0.38*tide);
+  float sand = smoothstep(0.45,0.94,sea)*smoothstep(0.5,1.0,f.a);
+  bank = mix(bank,vec3(0.93,0.80,0.52)*(0.8+0.32*fine),sand);
+  bankA *= 1.0 - smoothstep(0.73,0.99,sea);
   float edge = bankA*(1.0-water)*f.a;
   finalColor = vec4(col*water + bank*edge, water+edge)*f.a;
 }`;

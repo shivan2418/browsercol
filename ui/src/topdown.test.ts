@@ -55,6 +55,52 @@ it('feeds both outlets at the same point when a tributary enters a delta', () =>
   ).toHaveLength(2);
 });
 
+it('cuts both beaches when a single river tile drains north and east', () => {
+  const n = riverNet(3, 2, 'aoaaao', [
+    [0, 1, 1, '0100'],
+    [1, 1, 2, '2201'],
+  ]);
+  const { positions } = riverAtlas(n, 512)!;
+  const corners = positions.flatMap((x, i) => (i % 8 === 0 ? [[x, positions[i + 1]]] : []));
+  expect(corners).toContainEqual([64, 0]);
+  expect(corners).toContainEqual([128, 64]);
+});
+
+it('keeps a disconnected channel fresh beside a sea outlet', () => {
+  const n = riverNet(3, 2, 'aaaaoa', [
+    [0, 0, 1, '0100'],
+    [1, 0, 1, '0101'],
+    [2, 0, 1, '0001'],
+    [0, 1, 1, '0100'],
+  ]);
+  const { data, cols } = riverAtlas(n, 512)!;
+  // The length of the packed current is one in fresh water.
+  let min = 1;
+  for (let y = 0; y < 64; y++)
+    for (let x = 65; x < 129; x++) {
+      const i = 4 * (y * cols + x);
+      if (data[i] < 128) min = Math.min(min, Math.hypot(data[i + 1] - 127.5, data[i + 2] - 127.5) / 127.5);
+    }
+  expect(min).toBeGreaterThan(0.99);
+});
+
+it('keeps the lake lip fresh even if another branch reaches the sea', () => {
+  const n = riverNet(3, 2, 'aoaaal', [
+    [0, 1, 1, '0100'],
+    [1, 1, 2, '2201'],
+  ]);
+  const { data, cols } = riverAtlas(n, 512)!;
+  // The lake is the fourth quad. Check the west shore.
+  let wet = 0;
+  for (let y = 65; y < 129; y++) {
+    const i = 4 * (y * cols + 65);
+    if (data[i] >= 128) continue;
+    wet++;
+    expect(Math.hypot(data[i + 1] - 127.5, data[i + 2] - 127.5) / 127.5).toBeGreaterThan(0.99);
+  }
+  expect(wet).toBeGreaterThan(0);
+});
+
 it('shares bank and current samples on both sides of a river crossing', () => {
   const n = riverNet(3, 1, 'aao', [
     [0, 0, 1, '0100'],
