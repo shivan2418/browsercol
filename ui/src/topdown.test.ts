@@ -66,6 +66,24 @@ it('cuts both beaches when a single river tile drains north and east', () => {
   expect(corners).toContainEqual([128, 64]);
 });
 
+it('keeps a disconnected channel fresh beside a sea outlet', () => {
+  const n = riverNet(3, 2, 'aaaaoa', [
+    [0, 0, 1, '0100'],
+    [1, 0, 1, '0101'],
+    [2, 0, 1, '0001'],
+    [0, 1, 1, '0100'],
+  ]);
+  const { data, cols } = riverAtlas(n, 512)!;
+  // The length of the packed current is one in fresh water.
+  let min = 1;
+  for (let y = 0; y < 64; y++)
+    for (let x = 65; x < 129; x++) {
+      const i = 4 * (y * cols + x);
+      if (data[i] < 128) min = Math.min(min, Math.hypot(data[i + 1] - 127.5, data[i + 2] - 127.5) / 127.5);
+    }
+  expect(min).toBeGreaterThan(0.99);
+});
+
 it('shares bank and current samples on both sides of a river crossing', () => {
   const n = riverNet(3, 1, 'aao', [
     [0, 0, 1, '0100'],
