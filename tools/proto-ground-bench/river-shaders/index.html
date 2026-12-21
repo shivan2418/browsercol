@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>River shader prototypes</title>
+<meta name="claude:search" content="Three animated shader prototypes for rivers on a top-down strategy game map: painted gouache, clear water over a riverbed, and a cartographic river with moving flow lines. Each shows the same river system with tributaries and a three-armed delta running into the sea. Switch between all three, one at a time, or a close view of the delta.">
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #1b1a17; color: #e9e3d5; font: 16px/1.45 system-ui, sans-serif; }
+  .wrap { max-width: 1280px; margin: auto; padding: 18px 20px 30px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p { margin: 0 0 10px; color: #bdb5a3; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+  button { background: #2c2a25; color: inherit; border: 1px solid #4a463d; border-radius: 6px; padding: 7px 14px; font: inherit; cursor: pointer; }
+  button[aria-pressed="true"] { background: #c9a24a; color: #1b1a17; border-color: #c9a24a; }
+  .stage { position: relative; border: 1px solid #3a372f; border-radius: 8px; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100%; height: auto; }
+  .tag { position: absolute; left: 10px; background: #000a; padding: 3px 10px; border-radius: 5px; font-weight: 600; pointer-events: none; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 14px 0 0; }
+  dt { font-weight: 600; } dd { margin: 0; color: #bdb5a3; }
+  #err { color: #ff9a8a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>River shader prototypes</h1>
+  <p>Three takes written from scratch, drawn over our own ground textures. The same river system in each: a main river, two tributaries, and a delta of three arms that cut the beach and spread into the sea. Everything moves downstream.</p>
+  <div class="bar" id="takes">
+    <button data-take="0" aria-pressed="true">All three</button>
+    <button data-take="1" aria-pressed="false">1 Gouache</button>
+    <button data-take="2" aria-pressed="false">2 Clear water</button>
+    <button data-take="3" aria-pressed="false">3 Chart</button>
+  </div>
+  <div class="bar" id="views">
+    <button data-view="full" aria-pressed="true">Whole river</button>
+    <button data-view="delta" aria-pressed="false">Delta, close</button>
+    <button data-view="join" aria-pressed="false">Junction, close</button>
+  </div>
+  <div class="stage" id="stage"><canvas id="c"></canvas></div>
+  <p id="err"></p>
+  <dl>
+    <dt>1 Gouache</dt><dd>Flat, layered paint in three tones with dry-brush strokes that lie along the current, and a dark earth line for the bank.</dd>
+    <dt>2 Clear water</dt><dd>You see the riverbed through the shallows; it darkens with depth, and ripples bend the bed and catch the light.</dd>
+    <dt>3 Chart</dt><dd>An even dark-blue river with a crisp edge and dashes that travel downstream in lanes: read first, painted second.</dd>
+    <dt>Delta</dt><dd>The arms widen as they cross the beach, sand bars split them, and the river's colour fans out into the shallows and fades.</dd>
+  </dl>
+</div>
+<script>
+const W = 960, H = 440;
+const err = (m) => { document.getElementById('err').textContent = m; };
+
+// ---- The river system: smooth lines through a few points, each with a half-width from its start to its end.
+const shoreX = (y) => 715 + 22 * Math.sin(y / 70) + 9 * Math.sin(y / 23 + 1);
+function spline(pts, step = 2) {
+  const out = [];
+  const P = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [p0, p1, p2, p3] = [P(i - 1), P(i), P(i + 1), P(i + 2)];
+    const n = Math.max(2, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let k = 0; k < n; k++) {
+      const t = k / n, t2 = t * t, t3 = t2 * t;
+      const f = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      out.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])]);
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+const APEX = [590, 232];
+const RIVERS = [
+  { name: 'main', pts: [[-30, 150], [70, 120], [160, 160], [240, 235], [330, 215], [420, 250], [500, 225], APEX], hw: [3, 8.5] },
+  { name: 'south', pts: [[140, 470], [170, 380], [230, 330], [262, 268], [330, 215]], hw: [0.6, 5], joins: 'main' },
+  { name: 'north', pts: [[400, -30], [390, 60], [440, 120], [452, 188], [500, 225]], hw: [0.6, 4.5], joins: 'main' },
+  { name: 'arm1', pts: [APEX, [640, 205], [690, 165], [770, 138]], hw: [6, 8], from: 'main' },
+  { name: 'arm2', pts: [APEX, [650, 238], [712, 235], [785, 243]], hw: [6.5, 9], from: 'main' },
+  { name: 'arm3', pts: [APEX, [635, 265], [682, 305], [760, 338]], hw: [6, 8], from: 'main' },
+];
+const lines = {};
+for (const r of RIVERS) {
+  const p = spline(r.pts);
+  const len = [0];
+  for (let i = 1; i < p.length; i++) len.push(len[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
+  lines[r.name] = { p, len, total: len[len.length - 1], s0: 0 };
+}
+// Distance downstream runs on from one line into the next, so the moving patterns do not jump where they meet.
+for (const r of RIVERS) {
+  const l = lines[r.name];
+  if (r.from) l.s0 = lines[r.from].total;
+  if (r.joins) {
+    const m = lines[r.joins], end = l.p[l.p.length - 1];
+    let best = 0, bd = 1e9;
+    m.p.forEach((q, i) => { const d = Math.hypot(q[0] - end[0], q[1] - end[1]); if (d < bd) { bd = d; best = i; } });
+    l.s0 = m.len[best] - l.total;
+  }
+}
+// The field the shaders read, a value for every pixel of the scene: how far from the bank (negative inside the
+// water), how far downstream, how far across, and how wide the river is there.
+const field = new Float32Array(W * H * 4);
+for (let i = 0; i < W * H; i++) { field[i * 4] = 60; field[i * 4 + 3] = 1; }
+const mouths = [];
+for (const r of RIVERS) {
+  const l = lines[r.name];
+  let mouth = null;
+  for (let i = 0; i < l.p.length; i++) {
+    const [x, y] = l.p[i];
+    const t = l.len[i] / l.total;
+    const hw = r.hw[0] + (r.hw[1] - r.hw[0]) * t;
+    const [nx, ny] = l.p[Math.min(l.p.length - 1, i + 1)], [bx, by] = l.p[Math.max(0, i - 1)];
+    const tl = Math.hypot(nx - bx, ny - by) || 1, tx = (nx - bx) / tl, ty = (ny - by) / tl;
+    if (!mouth && r.from && x > shoreX(y)) mouth = [x, y];
+    const R = hw + 40;
+    for (let qy = Math.max(0, Math.floor(y - R)); qy <= Math.min(H - 1, Math.ceil(y + R)); qy++)
+      for (let qx = Math.max(0, Math.floor(x - R)); qx <= Math.min(W - 1, Math.ceil(x + R)); qx++) {
+        const dx = qx + 0.5 - x, dy = qy + 0.5 - y, d = Math.hypot(dx, dy), k = (qy * W + qx) * 4;
+        if (d - hw >= field[k]) continue;
+        field[k] = d - hw;
+        field[k + 1] = l.s0 + l.len[i];
+        field[k + 2] = Math.sign(dx * ty - dy * tx) * d;
+        field[k + 3] = hw;
+      }
+  }
+  if (mouth) mouths.push(mouth);
+}
+
+// ---- The shaders.
+const VERT = `#version 300 es
+in vec2 aPos; out vec2 vP; uniform vec4 uRect;
+void main() { vP = uRect.xy + vec2(aPos.x, 1.0 - aPos.y) * uRect.zw; gl_Position = vec4(aPos * 2.0 - 1.0, 0.0, 1.0); }`;
+const FRAG = `#version 300 es
+precision highp float;
+in vec2 vP; out vec4 o;
+uniform sampler2D uField, uGrass, uPrairie, uSand, uOcean, uShallow;
+uniform float uTime; uniform int uTake; uniform vec2 uMouth[3];
+const vec2 RES = vec2(${W}.0, ${H}.0);
+float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float vnoise(vec2 p) { vec2 i = floor(p), u = fract(p); u = u*u*(3.0 - 2.0*u);
+  return mix(mix(hash(i), hash(i + vec2(1,0)), u.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), u.x), u.y); }
+float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 17.0; a *= 0.5; } return s; }
+float shoreX(float y) { return 715.0 + 22.0 * sin(y / 70.0) + 9.0 * sin(y / 23.0 + 1.0); }
+
+void main() {
+  vec2 p = vP; float t = uTime;
+  // The country: grass with patches of prairie, a beach, and the sea with its shallows.
+  float coast = p.x - shoreX(p.y) + 12.0 * (vnoise(p / 38.0) - 0.5);
+  vec3 land = mix(texture(uGrass, p / 384.0).rgb, texture(uPrairie, p / 384.0).rgb, smoothstep(0.42, 0.6, fbm(p / 170.0)));
+  float sand = smoothstep(-34.0, -14.0, coast + 8.0 * (vnoise(p / 14.0) - 0.5));
+  land = mix(land, texture(uSand, p / 384.0).rgb * vec3(1.06, 1.0, 0.9), sand);
+  vec3 sea = mix(texture(uOcean, p / 384.0 + 0.012 * vec2(sin(t * 0.3), cos(t * 0.24))).rgb, texture(uShallow, p / 384.0).rgb,
+    0.85 * (1.0 - smoothstep(4.0, 74.0, coast)));
+  sea += 0.22 * smoothstep(7.0, 0.0, coast) * (0.55 + 0.45 * sin(coast * 0.9 - t * 1.6 + 4.0 * vnoise(p / 20.0)));
+
+  vec4 f = texture(uField, p / RES);
+  float sd = f.r, s = f.g, u = f.b, hw = max(f.a, 1.0);
+  // The delta: the arms widen as they cross the beach.
+  // The delta: each arm opens like a trumpet as it nears the sea, most where it cuts the beach.
+  sd -= (2.5 * smoothstep(-110.0, -30.0, coast) + 7.0 * smoothstep(-40.0, 4.0, coast)) * smoothstep(40.0, 0.0, sd);
+
+  float d; vec3 col, bank, tone; float bankA;
+  if (uTake == 1) {
+    // 1 Gouache: flat paint in layers, strokes along the current, an earth line for the bank.
+    d = sd + 2.4 * (vnoise(p / 9.0) - 0.5) + 1.0 * (vnoise(p / 3.0) - 0.5);
+    float depth = clamp(-d / hw, 0.0, 1.0);
+    vec3 c0 = vec3(0.06, 0.19, 0.28), c1 = vec3(0.10, 0.29, 0.39), c2 = vec3(0.19, 0.41, 0.50), c3 = vec3(0.60, 0.76, 0.77);
+    float n = fbm(vec2((s - t * 20.0) / 38.0, u / 5.0));
+    float n2 = fbm(vec2((s - t * 30.0) / 22.0, u / 2.6) + 9.0);
+    col = mix(c1, c0, smoothstep(0.35, 0.8, depth));
+    col = mix(col, c2, 0.9 * smoothstep(0.55, 0.58, n));
+    col = mix(col, c3, 0.85 * smoothstep(0.70, 0.72, n2) * smoothstep(0.2, 0.5, depth));
+    col = mix(col, c0 * 0.75, 0.7 * smoothstep(-1.8, -0.2, d));
+    bank = vec3(0.21, 0.15, 0.08) * (0.8 + 0.4 * vnoise(p / 2.5));
+    bankA = 0.85 * smoothstep(2.8, 0.8, d + 1.6 * (vnoise(p / 5.0) - 0.5));
+    tone = c2;
+  } else if (uTake == 2) {
+    // 2 Clear water: the bed shows through the shallows and darkens with depth; ripples bend it and catch the light.
+    d = sd + 1.8 * (vnoise(p / 11.0) - 0.5) + 0.7 * (vnoise(p / 3.5) - 0.5);
+    float deep = max(-d, 0.0);
+    vec2 q = vec2((s - t * 26.0) / 15.0, u / 6.0);
+    float h0 = fbm(q), hx = fbm(q + vec2(0.09, 0.0)), hy = fbm(q + vec2(0.0, 0.09));
+    vec2 nrm = vec2(hx - h0, hy - h0) * 10.0;
+    vec2 bp = p + nrm * 5.0;
+    vec3 bed = mix(vec3(0.50, 0.43, 0.28), vec3(0.27, 0.27, 0.19), vnoise(bp / 3.2));
+    bed *= 0.85 + 0.3 * vnoise(bp / 1.5);
+    vec3 thru = exp(-deep * vec3(0.60, 0.27, 0.22));
+    col = bed * thru + vec3(0.03, 0.14, 0.18) * (1.0 - thru.g);
+    col += 0.22 * smoothstep(0.75, 1.25, nrm.x * 1.3 + nrm.y * 0.9 + 0.25) * smoothstep(1.0, 4.0, deep);
+    bank = vec3(0.11, 0.09, 0.05);
+    bankA = 0.5 * smoothstep(4.5, 0.0, d);
+    tone = vec3(0.16, 0.30, 0.30);
+  } else {
+    // 3 Chart: an even river with a crisp edge and dashes that travel downstream in lanes.
+    d = sd + 0.9 * (vnoise(p / 6.0) - 0.5);
+    float depth = clamp(-d / hw, 0.0, 1.0);
+    col = mix(vec3(0.17, 0.35, 0.49), vec3(0.09, 0.24, 0.38), smoothstep(0.0, 0.9, depth));
+    // The lanes wander, and their strokes are short, thin and uneven: current lines, not road markings.
+    float lane = (u + 1.5 * sin(s / 11.0) + 1.2 * (vnoise(vec2(s / 17.0, 2.0)) - 0.5)) / 4.2, li = floor(lane + 0.5), ld = abs(lane - li);
+    float cell = floor((s - t * 30.0) / 46.0 + 0.37 * li), along = fract((s - t * 30.0) / 46.0 + 0.37 * li);
+    float len = 0.18 + 0.3 * hash(vec2(cell, li));
+    float on = smoothstep(0.22, 0.08, ld) * smoothstep(0.0, 0.05, along) * smoothstep(len, len - 0.1, along)
+      * step(0.35, hash(vec2(li, cell))) * smoothstep(1.5, 3.0, -d);
+    col += vec3(0.22, 0.28, 0.30) * on;
+    bank = vec3(0.05, 0.12, 0.19);
+    bankA = 0.9 * smoothstep(1.9, 0.5, d);
+    tone = vec3(0.17, 0.35, 0.49);
+  }
+  float water = 1.0 - smoothstep(-0.7, 0.7, d);
+  // Sand bars split the arms where they cross the beach.
+  // Long islands of sand down the middle of an arm, where it has grown wide.
+  float bar = smoothstep(0.56, 0.66, vnoise(vec2(s * 0.04, 3.0)) + 0.25 * vnoise(p / 6.0) - 0.12) * smoothstep(-4.0, -7.5, d) * smoothstep(-60.0, -25.0, coast) * (1.0 - smoothstep(-8.0, 2.0, coast));
+  vec3 sandCol = texture(uSand, p / 384.0).rgb * vec3(1.06, 1.0, 0.9);
+  col = mix(col, sandCol * 0.95, bar);
+
+  // On land: the river and its bank. Out at sea the channel dissolves and the river's colour fans into the shallows.
+  float ashore = 1.0 - smoothstep(-2.0, 34.0, coast);
+  vec3 outc = mix(land, sea, smoothstep(-1.5, 1.5, coast));
+  float pl = 0.0;
+  for (int i = 0; i < 3; i++) {
+    vec2 dm = (p - uMouth[i] - vec2(26.0, 0.0)) * vec2(0.75, 1.1);
+    pl = max(pl, exp(-dot(dm, dm) / (2.0 * 62.0 * 62.0)));
+  }
+  pl *= smoothstep(-8.0, 12.0, coast) * (0.6 + 0.8 * fbm(p / 26.0 + vec2(-t * 0.35, t * 0.1)));
+  // The river's water in the sea: it stains the shallows, in streaks that drift out, and the sea still shows through.
+  float veil = clamp(pl * (0.75 + 0.5 * fbm(vec2(length(p - uMouth[1]) / 30.0 - t * 0.25, p.y / 16.0))), 0.0, 1.0);
+  vec3 stain = mix(tone * 1.35, vec3(0.34, 0.47, 0.40), 0.4);
+  outc = mix(outc, outc * 0.55 + stain * 0.55, 0.8 * veil);
+  col = mix(col, outc, smoothstep(2.0, 30.0, coast));
+  outc = mix(outc, bank, bankA * (1.0 - water) * ashore);
+  outc = mix(outc, col, water * ashore);
+  o = vec4(outc, 1.0);
+}`;
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias: false });
+let take = 0, view = 'full';
+const VIEWS = { full: [0, 0, W, H], delta: [540, 105, 420, 192.5], join: [200, 130, 420, 192.5] };
+function start(images) {
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG)); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'aPos'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const U = (n) => gl.getUniformLocation(prog, n);
+  const tex = (unit, name) => { gl.activeTexture(gl.TEXTURE0 + unit); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(U(name), unit); return t; };
+  tex(0, 'uField');
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, H, 0, gl.RGBA, gl.FLOAT, field);
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  ['uGrass', 'uPrairie', 'uSand', 'uOcean', 'uShallow'].forEach((name, i) => {
+    tex(i + 1, name);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, images[i]);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  });
+  gl.uniform2fv(U('uMouth[0]'), new Float32Array([...mouths.flat(), ...Array(6).fill(0)].slice(0, 6)));
+  const stage = document.getElementById('stage');
+  const NAMES = ['', '1 Gouache', '2 Clear water', '3 Chart'];
+  function frame(ms) {
+    const rows = take === 0 ? [1, 2, 3] : [take];
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = Math.round(stage.clientWidth * dpr), rh = Math.round((cw * H) / W);
+    if (canvas.width !== cw || canvas.height !== rh * rows.length) { canvas.width = cw; canvas.height = rh * rows.length; }
+    gl.uniform1f(U('uTime'), ms / 1000);
+    gl.uniform4fv(U('uRect'), VIEWS[view]);
+    rows.forEach((r, i) => {
+      gl.viewport(0, canvas.height - rh * (i + 1), cw, rh);
+      gl.uniform1i(U('uTake'), r);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    });
+    const tags = [...stage.querySelectorAll('.tag')];
+    while (tags.length < rows.length) { const el = document.createElement('div'); el.className = 'tag'; stage.append(el); tags.push(el); }
+    tags.forEach((el, i) => { el.style.display = i < rows.length ? '' : 'none'; if (i < rows.length) { el.textContent = NAMES[rows[i]]; el.style.top = `calc(${(100 * i) / rows.length}% + 10px)`; } });
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+const press = (id, key, value) => { for (const b of document.querySelectorAll(`#${id} button`)) b.setAttribute('aria-pressed', b.dataset[key] === String(value)); };
+document.getElementById('takes').addEventListener('click', (e) => { const v = e.target.dataset?.take; if (v !== undefined) { take = Number(v); press('takes', 'take', v); } });
+document.getElementById('views').addEventListener('click', (e) => { const v = e.target.dataset?.view; if (v) { view = v; press('views', 'view', v); } });
+if (!gl) err('This browser has no WebGL 2, which the prototypes need.');
+else Promise.all(['grassland', 'prairie', 'desert', 'ocean', 'shallows'].map((n) => new Promise((ok, no) => {
+  const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error(`tex-${n}.webp did not load`)); im.src = `tex-${n}.webp`;
+}))).then(start).catch((e) => err(String(e.message || e)));
+</script>
+</body>
+</html>
