@@ -143,7 +143,7 @@ void main() {
   float surge = smoothstep(7.0, 1.0, crest);
   float tail = mix(2.2, 6.5, surge);
   float behind = strength(crest) * mix(0.5, 1.0, surge) * exp(-c * SPACING / tail);
-  float ahead = strength(crest + SPACING) * 0.5 * smoothstep(1.0 - 1.6 * vAA / SPACING, 1.0, c);
+  float ahead = strength(crest + SPACING) * 0.5 * smoothstep(1.0 - max(2.6, 1.6 * vAA) / SPACING, 1.0, c);
   // A crest is not one line all along the shore, but arcs with gaps between, longer as it breaks.
   float arcs = smoothstep(mix(0.45, 0.22, surge), mix(0.62, 0.47, surge), vnoise(vMap / 16.0 + id * vec2(17.31, 7.7)));
   float arcsNext = smoothstep(0.45, 0.62, vnoise(vMap / 16.0 + (id + 1.0) * vec2(17.31, 7.7)));
