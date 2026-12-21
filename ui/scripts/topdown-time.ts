@@ -13,7 +13,8 @@ const arg = (name: string, or: string) => {
 };
 const slow = Number(arg('slow', '1'));
 const at = arg('at', '').split(',').map(Number);
-const server = await serveDist();
+// --url http://…/: shoot a running dev server and not the last build, so a change needs no build to be seen.
+const server = arg('url', '') ? { url: arg('url', ''), close: () => {} } : await serveDist();
 const browser = await launchBrowser(browserNames()[0]);
 const [vw, vh] = arg('size', '1366x768').split('x').map(Number);
 const page = await browser.newPage({ viewport: { width: vw, height: vh } });
