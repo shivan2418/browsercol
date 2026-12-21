@@ -8,7 +8,7 @@
 //
 // Which way a river flows, and so how wide it is, comes from the whole map, so the rivers are worked out once for a
 // map (riverNet). A tile's picture is drawn from the stretches of its own tile and the eight round it.
-import { latestMap } from './topdown-terrain';
+import { latestMap, warmthCodes } from './topdown-terrain';
 import { T } from './projection';
 import { noise, rnd, smooth } from './topdown-noise';
 import { image, pixels } from './topdown-terrain';
@@ -480,6 +480,7 @@ export function riverAtlas(n: RiverNet, max: number) {
   const positions: number[] = [],
     uv: number[] = [],
     tones: number[] = [],
+    warms: number[] = [],
     indices: number[] = [];
   // The water's colour at a tile corner: that of the country round it, so it changes gradually along the river.
   const land = latestMap();
@@ -502,6 +503,24 @@ export function riverAtlas(n: RiverNet, max: number) {
     }
     return count ? sum.map((v) => v / count) : TONES.c[0];
   };
+  // How warm the country is at a tile corner, 0 to 1: the sea a river runs into has its climate's colours.
+  const warmth = land ? warmthCodes(land.codes, land.w, land.h) : '';
+  const warmAt = (cx: number, cy: number) => {
+    let [sum, count] = [0, 0];
+    for (const [tx, ty] of [
+      [cx - 1, cy - 1],
+      [cx, cy - 1],
+      [cx - 1, cy],
+      [cx, cy],
+    ]) {
+      if (!land || tx < 0 || ty < 0 || tx >= land.w || ty >= land.h) continue;
+      const c = warmth[ty * land.w + tx];
+      if (c === '-') continue;
+      sum += Number(c) / 9;
+      count++;
+    }
+    return count ? sum / count : 1;
+  };
   let slot = 0;
   for (const tile of [...tiles].sort((a, b) => a - b)) {
     const x = tile % n.w,
@@ -518,6 +537,7 @@ export function riverAtlas(n: RiverNet, max: number) {
     ]) {
       positions.push(x * T + dx, y * T + dy);
       tones.push(...toneAt(x + dx / T, y + dy / T));
+      warms.push(warmAt(x + dx / T, y + dy / T));
       uv.push((ox + dx + 0.5) / cols, (oy + dy + 0.5) / rows);
     }
     const f = field(n, x, y, size);
@@ -542,7 +562,7 @@ export function riverAtlas(n: RiverNet, max: number) {
         data[k + 3] = Math.round(255 * f.opacity[p]);
       }
   }
-  return { cols, rows, data, positions, uv, tones, indices };
+  return { cols, rows, data, positions, uv, tones, warms, indices };
 }
 
 const keyOf = (n: RiverNet, x: number, y: number) => `${x}:${y}:${n.near.get(y * n.w + x)}`;

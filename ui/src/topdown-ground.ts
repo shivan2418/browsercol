@@ -168,12 +168,12 @@ export const WARMTH: Record<string, number> = {
  * and tropical. The textures are painted tropical: turquoise shallows on yellow sand. In the cold the shallows are
  * dark steel water on grey shingle.
  */
-const SEA_GRADE = [
+export const SEA_GRADE = [
   [0.4, 0.56, 0.62, 0.78],
   [0.75, 0.8, 0.84, 0.95],
   [1, 1, 1, 1],
 ];
-const SAND_GRADE = [
+export const SAND_GRADE = [
   [0.25, 0.7, 0.72, 0.76],
   [0.8, 0.93, 0.92, 0.91],
   [1, 1, 1, 1],
