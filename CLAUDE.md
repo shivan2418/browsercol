@@ -7,6 +7,12 @@
 - Side work by agents goes on its own branch. Once the full suite has visibly passed on it, bring it onto `main` fast-forward only. Never squash, and never use GitHub's merge button.
 - Parallel ticket agents (`/implement-parallel-mr`) each open a PR after the **fast checks**: Engine tests, `vp check`, `vp test`. The PR is a queue: a separate lander (`/land-batch`) rebases a batch of PRs onto `main`, runs the full suite once for the batch, and fast-forwards `main`. A PR it can't land gets a comment saying why and the `changes-requested` label; whoever fixes it pushes to the same branch and removes the label.
 
+## Worktrees
+
+- A worktree is 2–3 GB. Remove it with `git worktree remove` as soon as its branch has landed or been abandoned; the branch stays.
+- A sub-agent's isolation worktree is removed by whoever started the agent, once its work is merged or dropped.
+- Before ending a piece of work, run `git worktree list` and remove the ones this session created. Leave worktrees other sessions made.
+
 ## Offloading tests to CI
 
 When the user asks to offload tests (for example "offload the tests for this session"), the machine is busy with other work: for the rest of the session run no local test, build or browser command. Commit first, then run `./ci.sh`, which runs the whole suite on GitHub Actions for HEAD and prints the run URL, step results and failed logs. Run it in the background and show the user the URL. It counts as the whole-suite run below. The pre-commit hook still compiles the Engine locally; that stays.
