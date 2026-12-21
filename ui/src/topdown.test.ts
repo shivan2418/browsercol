@@ -84,6 +84,23 @@ it('keeps a disconnected channel fresh beside a sea outlet', () => {
   expect(min).toBeGreaterThan(0.99);
 });
 
+it('keeps the lake lip fresh even if another branch reaches the sea', () => {
+  const n = riverNet(3, 2, 'aoaaal', [
+    [0, 1, 1, '0100'],
+    [1, 1, 2, '2201'],
+  ]);
+  const { data, cols } = riverAtlas(n, 512)!;
+  // The lake is the fourth quad. Check the west shore.
+  let wet = 0;
+  for (let y = 65; y < 129; y++) {
+    const i = 4 * (y * cols + 65);
+    if (data[i] >= 128) continue;
+    wet++;
+    expect(Math.hypot(data[i + 1] - 127.5, data[i + 2] - 127.5) / 127.5).toBeGreaterThan(0.99);
+  }
+  expect(wet).toBeGreaterThan(0);
+});
+
 it('shares bank and current samples on both sides of a river crossing', () => {
   const n = riverNet(3, 1, 'aao', [
     [0, 0, 1, '0100'],

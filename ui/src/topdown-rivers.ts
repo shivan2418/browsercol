@@ -18,6 +18,7 @@ export const RIVER = 'tdr:';
 
 /** How far from the water's edge the drawing reaches, in pixels: the greener land beside it. */
 const REACH = T * 0.3;
+const TIDAL_TILES = 2;
 const DIRS: [number, number][] = [
   [0, -1],
   [1, 0],
@@ -240,35 +241,7 @@ export function riverNet(
     }
     stretches.set(a, list);
   }
-  // Walk back along joined stretches. A nearby river across a spit of land stays fresh.
-  // Adjacent tiles compute their shared midpoint separately, so key by coordinates.
-  const distance = new Map<string, number>();
-  const edges = new Map<string, Stretch[]>();
-  for (const list of stretches.values())
-    for (const st of list) {
-      for (const p of [st.from, st.to]) {
-        const key = p.join();
-        const at = edges.get(key) ?? [];
-        at.push(st);
-        edges.set(key, at);
-      }
-    }
-  const visit = (p: Point, d: number) => {
-    const key = p.join();
-    if (d >= (distance.get(key) ?? 2)) return;
-    distance.set(key, d);
-    for (const st of edges.get(key) ?? []) {
-      const other = st.from.join() === key ? st.to : st.from;
-      visit(other, d + Math.hypot(other[0] - p[0], other[1] - p[1]));
-    }
-  };
-  for (const tips of mouth.values()) for (const tip of tips) if (!lakeMouth.has(tip)) visit(tip, 0);
-  for (const list of stretches.values())
-    for (const st of list) {
-      const a = distance.get(st.from.join()),
-        b = distance.get(st.to.join());
-      if (a !== undefined || b !== undefined) st.tide = [a ?? 2, b ?? 2];
-    }
+  markTides(stretches, mouth, lakeMouth);
   // What a tile's picture is drawn from, in short, so that it is drawn again when the rivers near it change.
   const brief = new Map<number, string>();
   for (const a of order) brief.set(a, JSON.stringify(stretches.get(a)));
@@ -294,6 +267,38 @@ export function riverNet(
   return net;
 }
 
+/** Walk back along joined stretches. A nearby river across a spit of land stays fresh. */
+function markTides(stretches: Map<number, Stretch[]>, mouth: Map<number, Point[]>, lakeMouth: Set<Point>) {
+  // Adjacent tiles compute their shared midpoint separately, so key by coordinates.
+  const distance = new Map<string, number>();
+  const edges = new Map<string, Stretch[]>();
+  for (const list of stretches.values())
+    for (const st of list) {
+      for (const p of [st.from, st.to]) {
+        const key = p.join();
+        const at = edges.get(key) ?? [];
+        at.push(st);
+        edges.set(key, at);
+      }
+    }
+  const visit = (p: Point, d: number) => {
+    const key = p.join();
+    if (lakeMouth.has(p) || d >= (distance.get(key) ?? TIDAL_TILES)) return;
+    distance.set(key, d);
+    for (const st of edges.get(key) ?? []) {
+      const other = st.from.join() === key ? st.to : st.from;
+      visit(other, d + Math.hypot(other[0] - p[0], other[1] - p[1]));
+    }
+  };
+  for (const tips of mouth.values()) for (const tip of tips) if (!lakeMouth.has(tip)) visit(tip, 0);
+  for (const list of stretches.values())
+    for (const st of list) {
+      const a = distance.get(st.from.join()),
+        b = distance.get(st.to.join());
+      if (a !== undefined || b !== undefined) st.tide = [a ?? TIDAL_TILES, b ?? TIDAL_TILES];
+    }
+}
+
 /** The name of a tile's river picture, null when no river is within a tile of it. */
 export function riverSrc(n: RiverNet, x: number, y: number): string | null {
   const sig = n.near.get(y * n.w + x);
@@ -316,26 +321,25 @@ interface Field {
 
 /** Spread the current past the lip, in the frame of the beach it cut. Fade
  * across it as well as along it so the painted water shows between streaks. */
-function plume(f: Field, size: number, x: number, y: number, dx: number, dy: number, hw: number, s: number) {
+function plume(f: Field, size: number, [x, y]: Point, [dx, dy]: Point, lipWidth: number, phaseOrigin: number) {
   for (let j = 1; j < T; j++)
     for (let i = 1; i < T; i++) {
       const along = (i - x) * dx + (j - y) * dy;
       if (along <= 0) continue;
       const side = (i - x) * dy - (j - y) * dx;
-      const width = hw + along * 0.68;
+      const width = lipWidth + along * 0.68;
       const across = side / width;
-      if (Math.abs(across) > 1 || along >= 42) continue;
+      if (Math.abs(side) > width + 6 || along >= 42) continue;
       const p = j * size + i;
       const outward = smooth(0, 15, along);
       const streak = noise(across * 4, along / 18, 114);
       const fade = smooth(42, 0, along) * smooth(0, 12, Math.min(i, j, T - i, T - j));
-      const alpha =
-        fade * (1 - smooth(1 - 0.88 * outward, 1.12, Math.abs(across))) * (1 - outward * (0.33 - 0.32 * streak));
+      const alpha = fade * (1 - outward * smooth(0.12, 1, Math.abs(across))) * (1 - outward * (0.33 - 0.32 * streak));
       // A second arm can enter this same square. Keep its channel and the stronger current.
-      if (f.dist[p] < 0 && f.dist[p] < Math.hypot(side, along) - hw - 0.5 && f.opacity[p] > alpha) continue;
+      if (f.dist[p] < 4 && f.dist[p] < Math.hypot(side, along) - lipWidth - 0.5 && f.opacity[p] > alpha) continue;
       f.dist[p] = Math.abs(side) - width;
       f.width[p] = width;
-      f.along[p] = s - along * (1 + 0.22 * across * across);
+      f.along[p] = phaseOrigin - along * (1 + 0.22 * across * across);
       f.across[p] = across;
       f.opacity[p] = alpha;
       f.sea[p] = 1;
@@ -403,13 +407,14 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
           const [fx, fy] = [qx / T, qy / T];
           const driftX = 5 * noise(fx / 0.52, fy / 0.52, 94) + 1.8 * noise(fx / 0.21, fy / 0.21, 95);
           const driftY = 5 * noise(fx / 0.52, fy / 0.52, 96) + 1.8 * noise(fx / 0.21, fy / 0.21, 97);
-          const tide = st.tide ? u * st.tide[0] + t * st.tide[1] : 2;
-          const sea = smooth(2, 0, tide);
+          const tide = st.tide ? u * st.tide[0] + t * st.tide[1] : TIDAL_TILES;
+          // A lake arm can start at a tidal fork. Lose the tint before its shore.
+          const sea = smooth(TIDAL_TILES, 0, tide) * (lake ? smooth(0.55, 0, t) : 1);
           const opacity = lake ? smooth(7, 17, Math.hypot(qx - bx, qy - by)) : 1;
           const hw = wide * T * (1 + 0.35 * sea * sea);
           stamp(qx + driftX, qy + driftY, hw, s * T, tx, ty, opacity, sea);
           if (outlet && !lake && k === steps && Math.floor(fx) === x && Math.floor(fy) === y)
-            fans.push(() => plume(f, size, qx + driftX - ox, qy + driftY - oy, -dx, -dy, hw, s * T));
+            fans.push(() => plume(f, size, [qx + driftX - ox, qy + driftY - oy], [-dx, -dy], hw, s * T));
         }
       }
     }
@@ -576,19 +581,7 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
   }
   const f = field(n, x, y);
   fields.set(keyOf(n, x, y), f.dist);
-  // Where the rivers near here meet the sea: the sea comes a little way up the channel, so the river opens into it.
-  const mouths: [number, number][] = [];
-  let intoLake = false;
-  for (let dy = -1; dy <= 1; dy++)
-    for (let dx = -1; dx <= 1; dx++) {
-      if (x + dx < 0 || x + dx >= n.w) continue;
-      for (const m of n.mouths.get((y + dy) * n.w + x + dx) ?? []) {
-        mouths.push([m[0] * T, m[1] * T]);
-        if (n.lakeMouths.has(m)) intoLake = true;
-      }
-    }
-  // At its mouth a river's water turns to the water it runs into.
-  const clear = mouths.length ? await pixels(intoLake ? 'tex-freshwater' : 'tex-shallows') : null;
+  const clear = f.sea.some((v) => v > 0) ? await pixels('tex-shallows') : null;
   const SEA = clear?.w ?? 1;
   const g = canvas.getContext('2d')!;
   const out = g.createImageData(T, T);
@@ -603,12 +596,7 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
       // The ground's own grass overlaps the water's edge unevenly: no bank is drawn.
       const edge = Math.abs(across) + 0.22 * noise(wx / 0.07, wy / 0.07, 99) + 0.12 * noise(wx / 0.2, wy / 0.2, 100);
       const water = smooth(1.02, 0.8, edge);
-      let salt = 0;
-      for (const [mx, my] of mouths)
-        salt = Math.max(
-          salt,
-          smooth(T * (intoLake ? 0.26 : 0.75), T * (intoLake ? 0.1 : 0.3), Math.hypot(wx * T - mx, wy * T - my)),
-        );
+      const salt = f.sea[i];
       // Only land is greener beside a river: less and less toward a tile of water.
       const [lu, lv] = [wx - 0.5, wy - 0.5];
       const [lx, ly] = [Math.floor(lu), Math.floor(lv)];
@@ -632,7 +620,7 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
         o[i * 4 + k] = cover > 0 ? (w * water + LUSH[k] * lush * (1 - water)) / cover : 0;
       }
       // Into a lake the river fades out at the shore: the lake's own water takes over, with no stroke lying on it.
-      o[i * 4 + 3] = 255 * cover * (intoLake ? 1 - salt : f.opacity[i]);
+      o[i * 4 + 3] = 255 * cover * f.opacity[i];
     }
   g.putImageData(out, 0, 0);
   return canvas;
