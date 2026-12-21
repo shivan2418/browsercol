@@ -196,12 +196,12 @@ export const spritesAt = (x: number, y: number): string => drawn.get(`${x},${y}`
  * The middle of a forest tile is one picture of trees (its core), the same whatever is beside the tile: a forest tile
  * always reads as forest, and it is one sprite where it was twenty. Only the loose trees round the core are placed one
  * by one, by what the tile borders. A tile with a river through its middle has no core: its trees stand clear of the
- * water one by one. The forests that have a core so far; the others are scattered as before. `?tdcore=all` or
- * `?tdcore=none` in the address gives every forest a core, or none.
+ * water one by one. Every forest has a core. `?tdcore=none` in the address gives none a core, and `?tdcore=some`
+ * only the conifer and mixed forests, as it was at first.
  */
 const CORE_ASK = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('tdcore') : null;
 const CORED = new Set(
-  CORE_ASK === 'none' ? [] : CORE_ASK === 'all' ? Object.keys(SPECIES) : ['coniferForest', 'mixedForest'],
+  CORE_ASK === 'none' ? [] : CORE_ASK === 'some' ? ['coniferForest', 'mixedForest'] : Object.keys(SPECIES),
 );
 /** The part of the tile the core's trees stand on: left, top, right, bottom, in tiles. */
 const CORE = [0.2, 0.25, 0.8, 0.84] as const;
