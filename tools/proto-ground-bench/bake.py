@@ -128,7 +128,16 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 
     # coloured as grass takes the change in full, so a mountain keeps its own rock colour.
     sat = (p.max(2) - p.min(2)) / np.maximum(p.max(2), 1e-3)
     grassy = np.clip((sat - .12) / .25, 0, 1)[..., None] if cutout else 1
-    p = np.clip(p * (1 + grassy * (own / flat - 1)), 0, 1)
+    if cutout:
+        # A cut-out's grass takes the game ground's own colour, lighter or darker as the painting is: brought over by
+        # a ratio alone, a lusher skirt of grass stayed a brighter green than the ground it stands on.
+        # Only what is green: red desert rock is as coloured as grass, and keeps its colour but for the ratio.
+        green = grassy * np.clip((p[..., 1:2] - p[..., 0:1] + .02) / .08, 0, 1)
+        lum = p.mean(2, keepdims=True) / max(float(flat.mean()), 1e-3)
+        p = p * (1 + (grassy - green) * (own / flat - 1))
+        p = np.clip(p * (1 - green) + own * np.clip(lum, .55, 1.12) * green, 0, 1)
+    else:
+        p = np.clip(p * (own / flat), 0, 1)
     cw, ch = w // cols, h // rows
     # Where each hill is: the middle of what is darker or lighter than the flat ground in its cell.
     grey = p.mean(2)
