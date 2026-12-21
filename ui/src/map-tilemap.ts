@@ -332,6 +332,27 @@ const PAD = 2;
  */
 const TILE_PAD = 4;
 
+const seen = new WeakMap<object, boolean>();
+let probe: CanvasRenderingContext2D | null = null;
+/** Whether a picture has a see-through corner: an overlay on the ground, not the ground itself. Looked at once. */
+function seeThrough(pic: Picture): boolean {
+  const known = seen.get(pic);
+  if (known !== undefined) return known;
+  probe ??= Object.assign(document.createElement('canvas'), { width: 2, height: 2 }).getContext('2d', {
+    willReadFrequently: true,
+  })!;
+  probe.clearRect(0, 0, 2, 2);
+  const [w, h] = [pic.width, pic.height];
+  probe.drawImage(pic, 0, 0, 1, 1, 0, 0, 1, 1);
+  probe.drawImage(pic, w - 1, 0, 1, 1, 1, 0, 1, 1);
+  probe.drawImage(pic, 0, h - 1, 1, 1, 0, 1, 1, 1);
+  probe.drawImage(pic, w - 1, h - 1, 1, 1, 1, 1, 1, 1);
+  const d = probe.getImageData(0, 0, 2, 2).data;
+  const through = d[3] < 255 || d[7] < 255 || d[11] < 255 || d[15] < 255;
+  seen.set(pic, through);
+  return through;
+}
+
 /** A picture's place in the atlas, and how many chunks draw it. */
 export interface Entry {
   page: number;
@@ -453,7 +474,27 @@ export class Atlas {
   private paint(e: Entry) {
     const p = this.pages[e.page];
     p.g.clearRect(e.slot.x, e.slot.y, e.slot.w, e.slot.h);
-    if (e.tile) {
+    if (e.tile && e.pic.width === e.pic.height) {
+      // A square tile (the Top-down view's) is a piece of one continuous painting: stretched it would no longer
+      // line up with the tile beside it, which shows as a line. It keeps its size, and its edge pixels are repeated
+      // outward for the overlap.
+      const [x, y, w, h] = [e.u + TILE_PAD, e.v + TILE_PAD, e.pic.width, e.pic.height];
+      // A see-through picture over the ground (a river) reaches a pixel farther than the ground does: where the next
+      // tile's ground fades out over this one, its river must already be whole, or the ground shows through as a line.
+      const over = seeThrough(e.pic) ? 1 : 0;
+      const m = this.bleed > 0 ? Math.min(TILE_PAD, Math.ceil(this.bleed / 2) + 1 + over) : 0;
+      if (m > 0) {
+        p.g.drawImage(e.pic, 0, 0, 1, 1, x - m, y - m, m, m);
+        p.g.drawImage(e.pic, w - 1, 0, 1, 1, x + w, y - m, m, m);
+        p.g.drawImage(e.pic, 0, h - 1, 1, 1, x - m, y + h, m, m);
+        p.g.drawImage(e.pic, w - 1, h - 1, 1, 1, x + w, y + h, m, m);
+        p.g.drawImage(e.pic, 0, 0, w, 1, x, y - m, w, m);
+        p.g.drawImage(e.pic, 0, h - 1, w, 1, x, y + h, w, m);
+        p.g.drawImage(e.pic, 0, 0, 1, h, x - m, y, m, h);
+        p.g.drawImage(e.pic, w - 1, 0, 1, h, x + w, y, m, h);
+      }
+      p.g.drawImage(e.pic, x, y);
+    } else if (e.tile) {
       const b = Math.min(this.bleed, 2 * TILE_PAD);
       p.g.drawImage(e.pic, e.u + TILE_PAD - b / 2, e.v + TILE_PAD - b / 2, e.pic.width + b, e.pic.height + b);
     } else p.g.drawImage(e.pic, e.u, e.v);

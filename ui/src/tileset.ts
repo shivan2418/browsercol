@@ -748,6 +748,7 @@ function build(
       ops.push({ k: 'image', x, y, src: paintedSrc(codes, shades, w, h, x, y), at: 'tile' });
       net ??= riverNet(w, h, codes, map.rivers);
       const over = riverSrc(net, x, y);
+      // A whole tile's picture like the ground: the next tile's ground overlaps this one's edge, and so must its river.
       if (over) ops.push({ k: 'image', x, y, src: over, at: 'tile' });
     } else ops.push({ k: 'image', x, y, src: flatSrc(look.colour, look.marker, river), at: 'tile' });
   };

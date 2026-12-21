@@ -178,6 +178,15 @@ if (process.argv.includes('--tour')) {
     console.log(`tour ${key}: ${list.length} tiles, shown ${best.x},${best.y} at ${JSON.stringify(where)}`);
   }
 }
+// --wheel n: turn the mouse wheel n notches over the map before the shot (negative zooms in).
+if (arg('wheel', '')) {
+  await page.mouse.move(500, 300);
+  for (let i = 0; i < Math.abs(Number(arg('wheel', '0'))); i++) {
+    await page.mouse.wheel(0, 100 * Math.sign(Number(arg('wheel', '0'))));
+    await new Promise((ok) => setTimeout(ok, 300));
+  }
+  await new Promise((ok) => setTimeout(ok, 2500));
+}
 const file = path.join(dist, '../.cache', arg('out', 'topdown-time.png'));
 fs.writeFileSync(file, await page.screenshot());
 console.log(file);
