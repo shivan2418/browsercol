@@ -116,8 +116,12 @@ void main() {
     bankA = 0.85*(1.0 - smoothstep(0.6, 1.5 + vAA, d));
   }
   float water = 1.0 - smoothstep(-vAA, vAA, d);
+  // Islands of sand out in the middle, where an arm has grown wide before the sea.
+  float island = smoothstep(0.56, 0.74, vnoise(vMap / 10.0 + 40.0)) * smoothstep(-6.6, -7.6, d) * smoothstep(0.75, 0.98, f.a);
+  col = mix(col, vec3(0.66,0.58,0.40) * (0.85 + 0.3*fine), 0.8*island);
   // Into a lake or the sea the river takes that water's colour as it fades.
-  col = mix(col, vec3(0.22,0.66,0.70), 1.0-f.a);
+  // Out at sea the river thins into the shallows' colour.
+  col = mix(col, vec3(0.13,0.40,0.44), smoothstep(0.9, 0.2, f.a));
   float edge = bankA*(1.0-water)*f.a;
   finalColor = vec4(col*water + bank*edge, water+edge)*f.a;
 }`;
