@@ -240,8 +240,9 @@ RANGE_GROUNDS = ['prairie', 'grassland', 'plains', 'savannah', 'tundra']
 def ridges(job):
     sheet, ground = job
     along = 'rangeh' in sheet.stem
-    cols, rows = (2, 2) if along else (4, 1)
-    (ow, oh), (mw, mh) = ((280, 160), (250, 122)) if along else ((152, 280), (118, 250))
+    # The long sheets (sheet-rangehlong-, sheet-rangevlong-) hold three ranges, 4, 5 and 6 tiles long.
+    long = 'long' in sheet.stem
+    cols, rows = ((1, 3) if along else (3, 1)) if long else (2, 2) if along else (4, 1)
     p = np.asarray(Image.open(sheet).convert('RGB'), np.float32) / 255
     matte = Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L')
     m = np.asarray(matte)
@@ -255,6 +256,8 @@ def ridges(job):
     rgb = Image.fromarray((p * 255 + .5).astype(np.uint8))
     cw, ch = p.shape[1] // cols, p.shape[0] // rows
     for n in range(cols * rows):
+        tiles = 4 + n if long else 2
+        (ow, oh), (mw, mh) = ((tiles * 128 + 24, 160), (tiles * 128 - 6, 122)) if along else ((152, tiles * 128 + 24), (118, tiles * 128 - 6))
         x0, y0 = (n % cols) * cw, (n // cols) * ch
         on = m[y0:y0 + ch, x0:x0 + cw] > 28
         xs, ys = np.nonzero(on.sum(0) > .1 * on.sum(0).max())[0], np.nonzero(on.sum(1) > .1 * on.sum(1).max())[0]
@@ -266,12 +269,13 @@ def ridges(job):
         box = (left, top, left + ow / s, top + oh / t)
         cut = rgb.transform((ow, oh), Image.EXTENT, box, Image.BICUBIC)
         a = matte.transform((ow, oh), Image.EXTENT, box, Image.BICUBIC).filter(ImageFilter.GaussianBlur(1.2))
-        a = np.clip(np.asarray(a, np.float32) / 255 * 1.5 - .15, 0, 1)
+        # A long range's outline is found fainter inside: it is made solid.
+        a = np.clip(np.asarray(a, np.float32) / 255 * (3 if long else 1.5) - (.3 if long else .15), 0, 1)
         # Nothing of a neighbour on the sheet comes along.
         cx0, cx1 = (x0 - left) * s, (x0 + cw - left) * s
         cy0, cy1 = (y0 - top) * t, (y0 + ch - top) * t
         a[:max(0, int(cy0))] = 0; a[int(min(oh, cy1)):] = 0; a[:, :max(0, int(cx0))] = 0; a[:, int(min(ow, cx1)):] = 0
-        Image.fromarray(np.dstack([np.asarray(cut), (a * 255 + .5).astype(np.uint8)]), 'RGBA').save(OUT / f"{sheet.stem[6:].split('-')[0]}{ground}-{n}.webp", quality=92, method=6)
+        Image.fromarray(np.dstack([np.asarray(cut), (a * 255 + .5).astype(np.uint8)]), 'RGBA').save(OUT / (f"range{'h' if along else 'v'}{tiles}{ground}-0.webp" if long else f"{sheet.stem[6:].split('-')[0]}{ground}-{n}.webp"), quality=92, method=6)
 if 'ranges' in PARTS:
     with Pool() as pool:
         pool.map(ridges, [(f, g) for f in sorted((HERE / 'art').glob('sheet-range*-*.png')) for g in RANGE_GROUNDS])

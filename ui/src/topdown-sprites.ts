@@ -244,46 +244,57 @@ function core(kind: string, list: string[], variant: number, flip: boolean): HTM
  */
 const RANGES = typeof location === 'undefined' || new URLSearchParams(location.search).get('tdranges') !== 'off';
 /** Each mountain tile's part in a ridge, for the map the codes were last made for: worked out once for the whole map. */
-let pairing: { of: unknown; part: Map<number, 'h' | 'v' | 'covered'> } | null = null;
+type Part = { tiles: number; along: boolean } | 'covered';
+let pairing: { of: unknown; part: Map<number, Part> } | null = null;
+/** How long a ridge can be, in tiles. There is no art three tiles long. */
+const LONGEST = 6;
 function ridge(
   x: number,
   y: number,
   _code: string,
   ground: string,
-): { name: string; along: boolean } | 'covered' | null {
+): { name: string; along: boolean; tiles: number } | 'covered' | null {
   if (!RANGES) return null;
   const map = (globalThis as { __tdCodes?: { w: number; h: number; codes: string; kinds: string } }).__tdCodes;
   if (!map) return null;
   if (pairing?.of !== map) {
-    // Tile by tile from the north-west, a mountain not yet in a ridge joins the one to its east or the one to its
-    // south, on the same ground. Which it tries first goes by the stretch of country, so that the ridges of one
-    // massif run mostly one way, and those of the next the other.
-    const part = new Map<number, 'h' | 'v' | 'covered'>();
+    // Tile by tile from the north-west, a mountain not yet in a ridge starts one: east along its row or south down
+    // its column, whichever way more mountains on the same ground lie; the stretch of country decides a tie, so that
+    // the ridges of one massif run mostly one way. A ridge is as long as the mountains go, up to six tiles.
+    const part = new Map<number, Part>();
     const { w, h, codes, kinds } = map;
     const has = (stem: string, code: string) => files([`${stem}${GROUNDS[code.charCodeAt(0) - 97]}`]).length > 0;
     for (let i = 0; i < w * h; i++) {
       if (kinds[i] !== 'm' || part.has(i)) continue;
       const [tx, ty] = [i % w, Math.floor(i / w)];
       const free = (j: number) => kinds[j] === 'm' && codes[j] === codes[i] && !part.has(j);
-      const east = tx + 1 < w && free(i + 1) && has('rangeh2', codes[i]);
-      const south = ty + 1 < h && free(i + w) && has('rangev2', codes[i]);
-      const across = rnd(Math.floor(tx / 4), Math.floor(ty / 4), 59) < 0.5;
-      if (east && (across || !south)) {
-        part.set(i, 'h');
-        part.set(i + 1, 'covered');
-      } else if (south) {
-        // The south tile draws the ridge, so that what stands in front of it is drawn after it.
-        part.set(i, 'covered');
-        part.set(i + w, 'v');
-      }
+      const run = (step: number, room: number) => {
+        let n = 1;
+        while (n < room && n < LONGEST + 4 && free(i + n * step)) n++;
+        // Not three long, and nothing that leaves one tile or three over where it could leave two or four.
+        let take = Math.min(n, LONGEST);
+        if (take === 3) take = 2;
+        else if (take > 4 && (n - take === 1 || n - take === 3)) take--;
+        return take;
+      };
+      const [east, south] = [run(1, w - tx), run(w, h - ty)];
+      const e = east > 1 && has(`rangeh${east}`, codes[i]) ? east : 0;
+      const s = south > 1 && has(`rangev${south}`, codes[i]) ? south : 0;
+      if (!e && !s) continue;
+      const across = e === s ? rnd(Math.floor(tx / 4), Math.floor(ty / 4), 59) < 0.5 : e > s;
+      const tiles = across ? e : s;
+      for (let k = 0; k < tiles; k++) part.set(i + k * (across ? 1 : w), 'covered');
+      // The west tile draws a ridge across; the south tile draws one down, so that what stands in front of it is
+      // drawn after it.
+      part.set(across ? i : i + (tiles - 1) * w, { tiles, along: across });
     }
     pairing = { of: map, part };
   }
   const mine = pairing.part.get(y * map.w + x);
   if (!mine) return null;
   if (mine === 'covered') return 'covered';
-  const list = files([`${mine === 'h' ? 'rangeh2' : 'rangev2'}${ground}`]);
-  return { name: list[Math.floor(rnd(x, y, mine === 'h' ? 57 : 58) * list.length)], along: mine === 'h' };
+  const list = files([`range${mine.along ? 'h' : 'v'}${mine.tiles}${ground}`]);
+  return { name: list[Math.floor(rnd(x, y, mine.along ? 57 : 58) * list.length)], ...mine };
 }
 
 export const topdownSprites: TileArtLayer = {
@@ -389,7 +400,7 @@ export const topdownSprites: TileArtLayer = {
           fy: y,
           p: {
             pic,
-            x: origin[0] + (part.along ? T : T / 2) - pic.width / 2,
+            x: origin[0] + (part.along ? (part.tiles * T) / 2 : T / 2) - pic.width / 2,
             y: Math.round(origin[1] + 0.97 * T) - (pic.height - 4),
           },
         });
