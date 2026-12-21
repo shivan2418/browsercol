@@ -105,7 +105,7 @@ export function riverNet(
         const inland = codes[n] === 'l';
         // Far enough out to run on into the water and thin away there: a lake's shore is a little inside its tile.
         // Into the sea it runs on across the beach, which lies inside the sea's tile, to the water beyond it.
-        const out = inland ? 0.82 : 0.76;
+        const out = inland ? 0.7 : 0.76;
         const tip: Point = [x + 0.5 + out * dx, y + 0.5 + out * dy];
         if (inland) lakeMouth.add(tip);
         const tips = mouth.get(i) ?? [];
@@ -425,8 +425,9 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
           // Toward a lake the river takes the lake's water the same way, and thins away out in it.
           const still = st.fresh ? smooth(LAKE_TILES, 0, u * st.fresh[0] + t * st.fresh[1]) : 0;
           const sea = Math.max(salt, still);
-          const opacity = lake ? smooth(3, 15, Math.hypot(qx - bx, qy - by)) : 1;
-          const hw = wide * T * (1 + 0.35 * sea * sea);
+          const opacity = lake ? smooth(2, 12, Math.hypot(qx - bx, qy - by)) : 1;
+          // It opens out toward the water it runs into, more so into a lake, which has no beach to cut.
+          const hw = wide * T * (1 + 0.35 * sea * sea + 0.55 * still * still);
           stamp(qx + driftX, qy + driftY, hw, s * T, tx, ty, opacity, sea);
           if (outlet && !lake && k === steps && Math.floor(fx) === x && Math.floor(fy) === y)
             fans.push(() => plume(f, size, [qx + driftX - ox, qy + driftY - oy], [-dx, -dy], hw, s * T));

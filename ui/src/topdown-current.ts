@@ -1,6 +1,6 @@
 import { BufferImageSource, Geometry } from 'pixi.js';
 import { ShaderSurface } from './map-water';
-import { LAKE_GRADE, LAKE_PALE, SAND_GRADE, SEA_GRADE } from './topdown-ground';
+import { LAKE_GRADE, SAND_GRADE, SEA_GRADE } from './topdown-ground';
 import { riverAtlas, type RiverNet } from './topdown-rivers';
 
 const vertex = /* glsl */ `precision highp float;
@@ -155,9 +155,10 @@ void main() {
   // A lake's water is its own green, paler along the shore, whatever the climate.
   float lake = smoothstep(0.35, 0.65, vLake);
   vec3 still = graded(vec3(0.165,0.596,0.557), vWarm, LAKE_COLD, LAKE_MILD, LAKE_WARM);
-  still = mix(still, still + (1.0 - still) * ${LAKE_PALE.toFixed(2)}, shelf) * (0.93 + 0.1*soft + 0.05*fine);
+  // The lake's own water, with no pale shelf along the channel: a light line out in a lake is no part of it.
+  still *= 0.9 + 0.08*soft + 0.04*fine;
   clear = mix(clear, still, lake);
-  col = mix(col, clear, 0.48*sea+0.38*tide);
+  col = mix(col, clear, mix(0.48*sea+0.38*tide, smoothstep(0.0, 0.85, sea), lake));
   float sand = smoothstep(0.45,0.94,sea)*smoothstep(0.5,1.0,f.a)*(1.0-lake);
   bank = mix(bank,graded(vec3(0.93,0.80,0.52), vWarm, SAND_COLD, SAND_MILD, vec4(1.0))*(0.8+0.32*fine),sand);
   bankA *= 1.0 - smoothstep(0.73,0.99,sea);
