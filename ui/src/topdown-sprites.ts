@@ -10,7 +10,7 @@ import { currentView, T, type Direction } from './projection';
 import { noise, rnd, smooth } from './topdown-noise';
 import { riverDistance } from './topdown-rivers';
 import { registerTileArt, type Placed, type TileArtLayer } from './tile-art';
-import { GROUNDS, artNames, codeAt, image, nameOf, paintedGround, reliefAt, waterAt } from './topdown-terrain';
+import { GROUNDS, SAMPLE, artNames, codeAt, image, nameOf, paintedGround, reliefAt, waterAt } from './topdown-terrain';
 
 /** The trees of each forest, by the start of their files' names; a name given twice is picked twice as often. */
 const SPECIES: Record<string, string[]> = {
@@ -276,6 +276,7 @@ function ridge(
 export const topdownSprites: TileArtLayer = {
   id: 'topdown-sprites',
   at({ tile, neighbours, origin }) {
+    if (SAMPLE) return [];
     if (!tile.type || loaded.size === 0 || currentView() !== 'topdown' || !paintedGround()) return null;
     const kind = nameOf(tile.type.id);
     const species = SPECIES[kind];

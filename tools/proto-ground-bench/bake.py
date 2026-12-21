@@ -27,6 +27,13 @@ def tint(name, a):
     if name not in TINT:
         return a
     grey, mul = TINT[name]
+    if name == 'prairie':
+        # Prairie is dry yellow grass all over: its greener patches read as grassland, so they go yellow, a shade darker.
+        a = a.copy()
+        r, g = a[..., 0], a[..., 1]
+        lack = np.clip(g * 1.14 - r, 0, 1)
+        a[..., 0] = r + .8 * lack
+        a[..., 1] = g - .1 * lack
     return np.clip((a * (1 - grey) + a.mean(-1, keepdims=True) * grey) * np.array(mul, np.float32), 0, 1)
 
 

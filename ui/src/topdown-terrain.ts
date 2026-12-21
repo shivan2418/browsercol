@@ -42,6 +42,10 @@ const codeOfGround = (name: string) => String.fromCharCode(97 + GROUNDS.indexOf(
 /** The last word of a tile type's id: `model.tile.mixedForest` is `mixedForest`. */
 export const nameOf = (id: string) => id.slice(id.lastIndexOf('.') + 1);
 
+/** Debug: `?tdsample=cdfe` paints the land as a patchwork of those ground codes, with nothing standing on it. */
+export const SAMPLE =
+  typeof location !== 'undefined' ? (new URLSearchParams(location.search).get('tdsample') ?? '') : '';
+
 /**
  * Every tile's code, row by row: its ground's, its water's, or UNKNOWN. A forest has the ground it stands on; hills
  * and mountains take the commonest ground round them, so a range has the country's ground at its feet.
@@ -122,6 +126,18 @@ export function groundCodes(
   for (const i of relief) {
     const name = nameOf(typeAt(i % w, Math.floor(i / w))!.id);
     kinds[i] = name === 'mountains' ? 'm' : name === 'hills' ? 'h' : '-';
+  }
+  if (SAMPLE) {
+    // A made-up patchwork of the asked grounds over the land, for seeing how they meet (`?tdsample=cdfe`).
+    const hash = (a: number, b: number) => ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663)) >>> 0) % 997;
+    for (let i = 0; i < w * h; i++) {
+      if (!codes[i] || 'osl'.includes(codes[i]) || codes[i] === UNKNOWN) continue;
+      const [x, y] = [i % w, Math.floor(i / w)];
+      const cx = Math.floor((x + (hash(y, 7) % 2)) / 4);
+      const cy = Math.floor((y + (hash(x, 3) % 2)) / 3);
+      codes[i] = SAMPLE[hash(cx, cy) % SAMPLE.length];
+      kinds[i] = '-';
+    }
   }
   latest = { w, h, codes: codes.join(''), kinds: kinds.join('') };
   (globalThis as { __tdCodes?: unknown }).__tdCodes = latest;
