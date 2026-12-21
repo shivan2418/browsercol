@@ -17,7 +17,7 @@ import { staticScene, UNIT_FIT, unitScene, type MapView, type Op, type Recipe } 
 import fs from 'node:fs';
 import path from 'node:path';
 import { drawFlat, flatSrc, FLAT, hasColour, lookOf, riverSides } from './topdown-art';
-import { riverNet } from './topdown-rivers';
+import { riverAtlas, riverNet } from './topdown-rivers';
 import { initialView, reduce, switchView, type MapFacts, type ViewEvent } from './view';
 
 it('tapers the three headwaters and carries them into one shared outlet at a four-way junction', () => {
@@ -37,6 +37,23 @@ it('tapers the three headwaters and carries them into one shared outlet at a fou
     expect(arm.far[1]).toBe(outlet.far[0]);
     expect(arm.widths[2]).toBe(outlet.widths[0]);
   }
+});
+
+it('shares bank and current samples on both sides of a river crossing', () => {
+  const n = riverNet(3, 1, 'aao', [
+    [0, 0, 1, '0100'],
+    [1, 0, 1, '0101'],
+  ]);
+  expect(riverAtlas(n, 64)).toBeNull();
+  const { data, cols } = riverAtlas(n, 512)!;
+  let wet = 0;
+  for (let y = 0; y <= 64; y++) {
+    const i = 4 * (cols * y + 64);
+    expect(data.slice(i, i + 4)).toEqual(data.slice(i + 4, i + 8));
+    if (data[i] < 128) wet++;
+  }
+  expect(wet).toBeGreaterThan(3);
+  expect(wet).toBeLessThan(10);
 });
 
 afterEach(() => {

@@ -244,23 +244,23 @@ interface Field {
 }
 
 /** The rivers over one tile, pixel by pixel. */
-function field(n: RiverNet, x: number, y: number): Field {
+function field(n: RiverNet, x: number, y: number, size = T): Field {
   const f: Field = {
-    dist: new Float32Array(T * T).fill(1000),
-    along: new Float32Array(T * T),
-    across: new Float32Array(T * T),
-    width: new Float32Array(T * T),
+    dist: new Float32Array(size * size).fill(1000),
+    along: new Float32Array(size * size),
+    across: new Float32Array(size * size),
+    width: new Float32Array(size * size),
   };
   const [ox, oy] = [x * T, y * T];
   const stamp = (px: number, py: number, hw: number, s: number, tx: number, ty: number) => {
-    const r = hw + REACH;
-    const [xa, xb] = [Math.max(0, Math.floor(px - r - ox)), Math.min(T - 1, Math.ceil(px + r - ox))];
-    const [ya, yb] = [Math.max(0, Math.floor(py - r - oy)), Math.min(T - 1, Math.ceil(py + r - oy))];
+    const r = hw + (size === T ? REACH : 8);
+    const [xa, xb] = [Math.max(0, Math.floor(px - r - ox)), Math.min(size - 1, Math.ceil(px + r - ox))];
+    const [ya, yb] = [Math.max(0, Math.floor(py - r - oy)), Math.min(size - 1, Math.ceil(py + r - oy))];
     for (let qy = ya; qy <= yb; qy++)
       for (let qx = xa; qx <= xb; qx++) {
         const [dx, dy] = [qx + ox - px, qy + oy - py];
-        const d = Math.hypot(dx, dy);
-        const i = qy * T + qx;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const i = qy * size + qx;
         if (d - hw >= f.dist[i]) continue;
         f.dist[i] = d - hw;
         f.along[i] = s;
@@ -274,7 +274,8 @@ function field(n: RiverNet, x: number, y: number): Field {
       if (x + dx < 0 || y + dy < 0 || x + dx >= n.w || y + dy >= n.h) continue;
       for (const st of n.stretches.get((y + dy) * n.w + x + dx) ?? []) {
         const [ax, ay, cx, cy, bx, by] = [...st.from, ...st.via, ...st.to].map((v) => v * T);
-        const steps = Math.ceil((Math.hypot(cx - ax, cy - ay) + Math.hypot(bx - cx, by - cy)) / 2) + 1;
+        const steps =
+          Math.ceil((Math.hypot(cx - ax, cy - ay) + Math.hypot(bx - cx, by - cy)) / (size === T ? 2 : 0.8)) + 1;
         for (let k = 0; k <= steps; k++) {
           const t = k / steps;
           const u = 1 - t;
@@ -291,6 +292,70 @@ function field(n: RiverNet, x: number, y: number): Field {
       }
     }
   return f;
+}
+
+/** Pack just the river tiles and the water they enter. Both quads at a crossing
+ * sample the same row of map points, including both ends, at texel centres. */
+export function riverAtlas(n: RiverNet, max: number) {
+  const tiles = new Set(n.stretches.keys());
+  for (const [x, y] of n.mouths.values()) tiles.add(Math.floor(y) * n.w + Math.floor(x));
+  const size = T + 1;
+  const span = Math.ceil(Math.sqrt(tiles.size));
+  const cols = span * size;
+  if (!span || cols > Math.min(max, 4096)) return null;
+  const rows = Math.ceil(tiles.size / span) * size;
+  const data = new Uint8Array(cols * rows * 4);
+  const positions: number[] = [],
+    uv: number[] = [],
+    indices: number[] = [];
+  let slot = 0;
+  for (const tile of [...tiles].sort((a, b) => a - b)) {
+    const x = tile % n.w,
+      y = Math.floor(tile / n.w);
+    const ox = (slot % span) * size,
+      oy = Math.floor(slot / span) * size;
+    const v = slot++ * 4;
+    indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
+    for (const [dx, dy] of [
+      [0, 0],
+      [T, 0],
+      [T, T],
+      [0, T],
+    ]) {
+      positions.push(x * T + dx, y * T + dy);
+      uv.push((ox + dx + 0.5) / cols, (oy + dy + 0.5) / rows);
+    }
+    const mouths: [number, number, boolean][] = [];
+    for (let j = -1; j <= 1; j++)
+      for (let i = -1; i <= 1; i++) {
+        const k = tile + j * n.w + i;
+        const m = n.mouths.get(k);
+        if (m) mouths.push([m[0] * T, m[1] * T, n.lakeMouths.has(k)]);
+      }
+    const f = field(n, x, y, size);
+    for (let j = 0; j < size; j++)
+      for (let i = 0; i < size; i++) {
+        const p = j * size + i,
+          k = 4 * ((oy + j) * cols + ox + i);
+        if (f.dist[p] >= 8) {
+          data[k] = 255;
+          continue;
+        }
+        const wx = x * T + i,
+          wy = y * T + j;
+        const d = f.dist[p] + 0.65 * noise(wx / 4, wy / 4, 99);
+        data[k] = Math.max(0, Math.min(255, Math.round(128 + 16 * d)));
+        // Store a unit vector so bilinear filtering works across a phase wrap.
+        const phase = (f.along[p] * 2 * Math.PI) / 28;
+        data[k + 1] = Math.round(127.5 + 127.5 * Math.cos(phase));
+        data[k + 2] = Math.round(127.5 + 127.5 * Math.sin(phase));
+        let opacity = 1;
+        for (const [mx, my, lake] of mouths)
+          opacity = Math.min(opacity, smooth(lake ? 7 : 4, lake ? 16 : 19, Math.hypot(wx - mx, wy - my)));
+        data[k + 3] = Math.round(255 * opacity);
+      }
+  }
+  return { cols, rows, data, positions, uv, indices };
 }
 
 const keyOf = (n: RiverNet, x: number, y: number) => `${x}:${y}:${n.near.get(y * n.w + x)}`;

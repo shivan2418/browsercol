@@ -89,6 +89,8 @@ import { slideMark } from './timing';
 import { H, W, boxTop, currentView, nameTop, projection, tracePath } from './projection';
 import { FLAT, drawFlat, flatSrc } from './topdown-art';
 import { RIVER, drawRiver } from './topdown-rivers';
+import { topCurrent } from './topdown-current';
+import type { ShaderSurface } from './map-water';
 import { SPRITE_PASS, spritesReady } from './topdown-sprites';
 import { PAINTED, drawPainted, paintedGround } from './topdown-terrain';
 import { activeUnitFacts, cursor, toMap, type ViewState } from './view';
@@ -429,6 +431,7 @@ export interface WaterPen {
   time(ms: number, riversMoving?: boolean): void;
   /** Draw these rivers over the water from now on, or none; false if the GPU cannot build their shader. */
   rivers?(next: RiverSurface | null): boolean;
+  current?(next: ShaderSurface | null): boolean;
   /** Show the water and its rivers, or hide them while the Top-down view (#530) is on, which has no shader water. */
   show?(on: boolean): void;
 }
@@ -923,6 +926,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   /** The shader water, under the animated base, once start() gives it a look. */
   let surface: WaterSurface | null = null;
   let rivers: RiverSurface | null = null;
+  let current: ShaderSurface | null = null;
   const gl = atlas ? (app.renderer as unknown as { gl: WebGLRenderingContext }).gl : null;
   const water: WaterPen | undefined =
     gl && canDrawWater(gl)
@@ -959,6 +963,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
             return true;
           },
           show: (on) => {
+            if (current) current.mesh.visible = !on;
             for (const mesh of [surface?.surface.mesh, surface?.surface.overlay, rivers?.surface.mesh]) {
               if (mesh) mesh.visible = on;
             }
@@ -973,9 +978,30 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
             if (surface?.surface.fading(now)) redraw(null);
           },
           time: (ms, riversMoving = false) => {
+            if (current) {
+              current.uniforms.uTime = ms / 1000;
+              redraw(null);
+              return;
+            }
             surface?.setTime(ms);
             rivers?.setTime(ms, riversMoving);
             redraw(null);
+          },
+          current: (next) => {
+            current?.destroy();
+            current = null;
+            if (!next) return false;
+            try {
+              if (!programLinks(gl, next.program)) return false;
+              world.addChildAt(next.mesh, world.getChildIndex(layers[0]));
+              for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; i++);
+              app.render();
+              if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) return false;
+              current = next;
+              return true;
+            } finally {
+              if (!current) next.destroy();
+            }
           },
           rivers: (next) => {
             rivers?.surface.destroy();
@@ -1932,6 +1958,8 @@ export function mapDrawer(
   let look: WaterLook | null = null;
   /** The banks of the rivers the river mesh draws, in place of the ground's river ops; null without the mesh. */
   let riverBase: Op[] | null = null;
+  let currentKey = '';
+  let currentOn = false;
   let riverKey = '';
   /** The key of the river mesh drawn now, '' for none. */
   let riverMesh = '';
@@ -2271,7 +2299,7 @@ export function mapDrawer(
     animateBase();
     // The shader water moves at the screen's frame rate.
     const moving = waterMotion(terrain);
-    if (surfaceOn() && moving) pen?.water?.time(performance.now(), moving.rivers);
+    if (moving && (surfaceOn() || (currentOn && moving.rivers))) pen?.water?.time(performance.now(), moving.rivers);
     if (surfaceOn()) pen?.water?.fading(performance.now());
     if (sliding || lifting || (view?.mode === 'units' && view.active) || (view?.mode === 'terrain' && view.selected))
       camera();
@@ -2330,9 +2358,39 @@ export function mapDrawer(
       // Not kept until all three are drawn: a draw cut short leaves them to be drawn again.
       painted = null;
       await riversNow(map, ground);
-      await paint(pen!, 5, riverBase ?? ground.base, pics, map.h);
+      const water = pen!.water;
+      const net = ground.topRivers;
+      const key = net?.stretches.size ? JSON.stringify([net.w, net.h, [...net.stretches], [...net.lakeMouths]]) : '';
+      if (water?.current && currentKey !== key) {
+        currentKey = key;
+        currentOn = false;
+        try {
+          currentOn = water.current(net && key ? topCurrent(net, water.maxField) : null);
+        } catch (ex) {
+          water.current(null);
+          console.warn('Drawing rivers from their pictures', ex);
+        }
+      }
+      // Move only the painted ground below the mesh. Trees and all later passes stay on layer 0.
+      let base = riverBase ?? ground.base;
+      let below = ground.below;
+      if (currentOn) {
+        base = [];
+        below = [];
+        for (const op of ground.below) {
+          if (op.k === 'image' && typeof op.src === 'string') {
+            if (op.src.startsWith(RIVER)) continue;
+            if (op.src.startsWith(PAINTED)) {
+              base.push(op);
+              continue;
+            }
+          }
+          below.push(op);
+        }
+      }
+      await paint(pen!, 5, base, pics, map.h);
       await spritesReady();
-      await paint(pen!, 0, ground.below, pics, map.h, (p) => placeArt(p, map, ground.below));
+      await paint(pen!, 0, below, pics, map.h, (p) => placeArt(p, map, below));
       await paint(pen!, 7, ground.above, pics, map.h);
       painted = ground;
     }
