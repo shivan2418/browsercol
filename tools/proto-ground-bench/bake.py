@@ -130,6 +130,10 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 
             # A peak is in the middle of its picture from side to side, its foot at a set height: the game stands it
             # by that. Where it is comes from its outline.
             on = matte[y0:y0 + ch, x0:x0 + cw] > 28
+            # A hill whose outline was not found, or was found with half the ground round it, is left out.
+            if 'hills2' in sheet.stem and not .12 < on.mean() < .45:
+                (OUT / f'knoll{ground}-{n + 12}.webp').unlink(missing_ok=True)
+                continue
             # Stray bits of outline away from the thing itself do not count: only columns and rows well filled do.
             xs, ys = np.nonzero(on.sum(0) > .15 * on.sum(0).max())[0], np.nonzero(on.sum(1) > .15 * on.sum(1).max())[0]
             # Every picture holds its thing at the same size, .84 of the picture across or .68 of it high, whichever
@@ -213,15 +217,17 @@ for sheet in sorted((HERE / 'art').glob('sheet-range*-*.png')):
         on = m[y0:y0 + ch, x0:x0 + cw] > 28
         xs, ys = np.nonzero(on.sum(0) > .1 * on.sum(0).max())[0], np.nonzero(on.sum(1) > .1 * on.sum(1).max())[0]
         s = min(mw / (xs[-1] - xs[0]), mh / (ys[-1] - ys[0]))
+        # A ridge lower than its tile is drawn taller, by half at the most, so that it fills the tile's height.
+        t = min(mh / (ys[-1] - ys[0]), 1.5 * s)
         # The part of the sheet that lands on the picture.
-        left, top = x0 + (xs[0] + xs[-1]) / 2 - ow / 2 / s, y0 + ys[-1] - (oh - 8) / s
-        box = (left, top, left + ow / s, top + oh / s)
+        left, top = x0 + (xs[0] + xs[-1]) / 2 - ow / 2 / s, y0 + ys[-1] - (oh - 8) / t
+        box = (left, top, left + ow / s, top + oh / t)
         cut = rgb.transform((ow, oh), Image.EXTENT, box, Image.BICUBIC)
         a = matte.transform((ow, oh), Image.EXTENT, box, Image.BICUBIC).filter(ImageFilter.GaussianBlur(1.2))
         a = np.clip(np.asarray(a, np.float32) / 255 * 1.5 - .15, 0, 1)
         # Nothing of a neighbour on the sheet comes along.
         cx0, cx1 = (x0 - left) * s, (x0 + cw - left) * s
-        cy0, cy1 = (y0 - top) * s, (y0 + ch - top) * s
+        cy0, cy1 = (y0 - top) * t, (y0 + ch - top) * t
         a[:max(0, int(cy0))] = 0; a[int(min(oh, cy1)):] = 0; a[:, :max(0, int(cx0))] = 0; a[:, int(min(ow, cx1)):] = 0
         Image.fromarray(np.dstack([np.asarray(cut), (a * 255 + .5).astype(np.uint8)]), 'RGBA').save(OUT / f"{sheet.stem[6:].replace('-', '')}-{n}.webp", quality=92, method=6)
 # The pictures the owner looked through and threw out (2026-12-20): hills that read as hollows, mountains that are wide

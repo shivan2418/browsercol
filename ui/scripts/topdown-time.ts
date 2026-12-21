@@ -15,7 +15,8 @@ const slow = Number(arg('slow', '1'));
 const at = arg('at', '').split(',').map(Number);
 const server = await serveDist();
 const browser = await launchBrowser(browserNames()[0]);
-const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+const [vw, vh] = arg('size', '1366x768').split('x').map(Number);
+const page = await browser.newPage({ viewport: { width: vw, height: vh } });
 page.on('pageerror', (e) => console.log('page error:', e.message));
 // The game starts in the Isometric view at full speed; only the switch to Top-down, which is what is timed, is slowed.
 await page.goto(
@@ -115,6 +116,42 @@ if (arg('find', '')) {
       return out.slice(0, 40).join(' ');
     }, arg('find', '').split('')),
   );
+}
+// --mosaic: shots of the whole map, a window at a time, for stitching into one picture (tools/proto-ground-bench).
+if (process.argv.includes('--mosaic')) {
+  const size = await page.evaluate(() => {
+    const c = (globalThis as unknown as { __tdCodes: { w: number; h: number } }).__tdCodes;
+    return [c.w, c.h];
+  });
+  const [sx, sy] = arg('step', '12x5').split('x').map(Number);
+  // Nothing lies over the map: the panels and buttons drawn on top of it are hidden.
+  const canvas = await page.evaluate(() => {
+    const maps = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth - a.clientWidth);
+    const c = maps[0];
+    const r = c.getBoundingClientRect();
+    for (const e of document.body.querySelectorAll<HTMLElement>('*')) {
+      if (e === c || e.contains(c) || e.tagName === 'CANVAS') continue;
+      const b = e.getBoundingClientRect();
+      const over = b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top;
+      if (over && ['absolute', 'fixed'].includes(getComputedStyle(e).position)) e.style.visibility = 'hidden';
+    }
+    return [r.left, r.top, r.right, r.bottom];
+  });
+  const shots: unknown[] = [];
+  for (let ty = Math.floor(sy / 2); ty < size[1] + sy; ty += sy)
+    for (let tx = Math.floor(sx / 2); tx < size[0] + sx; tx += sx) {
+      const [x, y] = [Math.min(tx, size[0] - 1), Math.min(ty, size[1] - 1)];
+      const where = await page.evaluate(
+        ([ax, ay]) => (window as unknown as { fcReveal: (x: number, y: number) => unknown }).fcReveal(ax, ay),
+        [x, y],
+      );
+      await new Promise((ok) => setTimeout(ok, 2000));
+      const name = `mosaic-${x}-${y}.png`;
+      fs.writeFileSync(path.join(dist, '../.cache', name), await page.screenshot());
+      shots.push({ x, y, where, name });
+    }
+  fs.writeFileSync(path.join(dist, '../.cache', 'mosaic.json'), JSON.stringify({ size, vw, vh, canvas, shots }));
+  console.log(`mosaic: ${shots.length} shots of ${size[0]}x${size[1]} tiles`);
 }
 // --tour: a labelled shot of a hill and of a mountain on each ground the map has them on.
 if (process.argv.includes('--tour')) {
