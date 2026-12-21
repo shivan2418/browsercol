@@ -356,6 +356,7 @@ export const topdownSprites: TileArtLayer = {
             gx,
             gy,
           ]);
+    const shore = !!species && waterAt(x, y - 1);
     // A forest tile's core, unless a river runs through where it would stand.
     let cored = false;
     if (species && CORED.has(kind)) {
@@ -397,7 +398,8 @@ export const topdownSprites: TileArtLayer = {
             rnd(x, y, 55) < 0.5,
           ),
           x: origin[0] - CORE_SIDE,
-          y: origin[1] - CORE_TOP,
+          // With water to the north the trees stand lower on the tile, so their crowns do not hang over the sea.
+          y: origin[1] - CORE_TOP + (shore ? 12 : 0),
         },
       });
     // A mountain tile none of the grid's peaks fits on has one of its own in the middle.
@@ -406,6 +408,7 @@ export const topdownSprites: TileArtLayer = {
       if (gx >= 1e6 && found.length > 0) continue;
       if (fx < x || fx >= x + 1 || fy < y || fy >= y + 1) continue;
       if (cored && fx - x >= CORE[0] && fx - x < CORE[2] && fy - y >= CORE[1] && fy - y < CORE[3]) continue;
+      if (shore && fy - y < 0.55) continue;
       // How much of its own kind is round the sprite: 1 well inside, a half at the edge of another kind's tile.
       const [u, v] = [fx - x - 0.5, fy - y - 0.5];
       const [sx, sy, wx, wy] = [Math.sign(u), Math.sign(v), Math.abs(u), Math.abs(v)];

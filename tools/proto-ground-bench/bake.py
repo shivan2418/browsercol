@@ -129,13 +129,16 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 
     sat = (p.max(2) - p.min(2)) / np.maximum(p.max(2), 1e-3)
     grassy = np.clip((sat - .12) / .25, 0, 1)[..., None] if cutout else 1
     if cutout:
-        # A cut-out's grass takes the game ground's own colour, lighter or darker as the painting is: brought over by
-        # a ratio alone, a lusher skirt of grass stayed a brighter green than the ground it stands on.
-        # Only what is green: red desert rock is as coloured as grass, and keeps its colour but for the ratio.
-        green = grassy * np.clip((p[..., 1:2] - p[..., 0:1] + .02) / .08, 0, 1)
-        lum = p.mean(2, keepdims=True) / max(float(flat.mean()), 1e-3)
-        p = p * (1 + (grassy - green) * (own / flat - 1))
-        p = np.clip(p * (1 - green) + own * np.clip(lum, .55, 1.12) * green, 0, 1)
+        # A cut-out's ground (the skirt of grass or sand at its foot) takes the game ground's own colour, lighter or
+        # darker as the painting is. Its ground is what has the hue of the sheet's flat ground, measured away from
+        # the things on it; rock and snow have another hue and keep their colour. Brought over by a ratio alone, a
+        # lusher skirt stayed brighter than the ground it stands on, as a halo.
+        away = np.asarray(Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L').resize((w, h))) < 10
+        flat = p[away].mean(0)
+        hue = p / np.maximum(p.sum(2, keepdims=True), 1e-3)
+        like = np.clip(1 - (np.abs(hue - flat / flat.sum()).sum(2, keepdims=True) - .04) / .07, 0, 1)
+        lum = p.mean(2, keepdims=True) / float(flat.mean())
+        p = np.clip(p * (1 - like) + own * np.clip(lum, .6, 1.08) * like, 0, 1)
     else:
         p = np.clip(p * (own / flat), 0, 1)
     cw, ch = w // cols, h // rows
@@ -221,8 +224,9 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 
 # sheet-rangev2-<ground>.png: 4 that run top to bottom, side by side), each cut along its own outline. A tile is 128
 # across in these pictures. A ridge is as long as its two tiles and no thicker than one: it is scaled to whichever it
 # reaches first, and stands with its foot 8 above the picture's bottom, in the middle from side to side.
-for sheet in sorted((HERE / 'art').glob('sheet-range*-*.png')):
-    ground = sheet.stem.split('-')[-1]
+# The ridges were painted on prairie. Each grassy ground gets them too, their skirt of grass in its own colour.
+RANGE_GROUNDS = ['prairie', 'grassland', 'plains', 'savannah', 'tundra']
+for sheet, ground in [(f, g) for f in sorted((HERE / 'art').glob('sheet-range*-*.png')) for g in RANGE_GROUNDS]:
     along = 'rangeh' in sheet.stem
     cols, rows = (2, 2) if along else (4, 1)
     (ow, oh), (mw, mh) = ((280, 160), (250, 122)) if along else ((152, 280), (118, 250))
@@ -230,8 +234,12 @@ for sheet in sorted((HERE / 'art').glob('sheet-range*-*.png')):
     matte = Image.open(HERE / 'art' / f'matte-{sheet.stem[6:]}.png').convert('L')
     m = np.asarray(matte)
     own = (np.asarray(Image.open(OUT / f'tex-{ground}.webp').convert('RGB'), np.float32) / 255).mean((0, 1))
-    # Only as light or dark as the game's ground, not recoloured to it: the rock would take the colour cast too.
-    p = np.clip(p * own.mean() / p[m < 8].mean(), 0, 1)
+    # What has the hue of the sheet's flat ground takes the game ground's colour; the rock keeps its own.
+    flat = p[m < 8].mean(0)
+    hue = p / np.maximum(p.sum(2, keepdims=True), 1e-3)
+    like = np.clip(1 - (np.abs(hue - flat / flat.sum()).sum(2, keepdims=True) - .04) / .07, 0, 1)
+    lum = p.mean(2, keepdims=True) / float(flat.mean())
+    p = np.clip(p * (1 - like) + own * np.clip(lum, .6, 1.08) * like, 0, 1)
     rgb = Image.fromarray((p * 255 + .5).astype(np.uint8))
     cw, ch = p.shape[1] // cols, p.shape[0] // rows
     for n in range(cols * rows):
@@ -251,7 +259,7 @@ for sheet in sorted((HERE / 'art').glob('sheet-range*-*.png')):
         cx0, cx1 = (x0 - left) * s, (x0 + cw - left) * s
         cy0, cy1 = (y0 - top) * t, (y0 + ch - top) * t
         a[:max(0, int(cy0))] = 0; a[int(min(oh, cy1)):] = 0; a[:, :max(0, int(cx0))] = 0; a[:, int(min(ow, cx1)):] = 0
-        Image.fromarray(np.dstack([np.asarray(cut), (a * 255 + .5).astype(np.uint8)]), 'RGBA').save(OUT / f"{sheet.stem[6:].replace('-', '')}-{n}.webp", quality=92, method=6)
+        Image.fromarray(np.dstack([np.asarray(cut), (a * 255 + .5).astype(np.uint8)]), 'RGBA').save(OUT / f"{sheet.stem[6:].split('-')[0]}{ground}-{n}.webp", quality=92, method=6)
 # The pictures the owner looked through and threw out (2026-12-20): hills that read as hollows, mountains that are wide
 # ridges and massifs and not one compact peak, and half the mesas.
 DISCARD = """knollprairie-2 knollprairie-3 knollprairie-4 knollprairie-5 knollprairie-6 knollprairie-8 knollprairie-9
