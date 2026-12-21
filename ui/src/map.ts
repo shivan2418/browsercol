@@ -19,7 +19,15 @@ import {
   Text,
   Texture,
 } from 'pixi.js';
-import { Atlas, ChunkLayer, pictureKey, staticDrawing, tilemapBackend } from './map-tilemap';
+import {
+  Atlas,
+  ChunkLayer,
+  gpuPage,
+  type PageRenderer,
+  pictureKey,
+  staticDrawing,
+  tilemapBackend,
+} from './map-tilemap';
 import { riverDrawing, RiverSurface } from './map-rivers';
 import { fieldMaker, latest } from './water-field-client';
 import {
@@ -714,6 +722,8 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   /** How many times the whole map was culled: what the sprites on the screen may have changed with. */
   let culls = 0;
   /** Draw the map at the next frame, once however many changes come before it; what lies off the screen is skipped. */
+  /** What the last draw of the whole map cost this thread, in ms. */
+  let renderCost = 0;
   const redraw = (cull: Container | 'all' | null = 'all', camera = false) => {
     if (cull === 'all') {
       // A camera move within MARGIN / 2 of where the map was last culled, at the same scale and size, culls nothing
@@ -742,7 +752,9 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
       for (const c of cullAll ? layers : toCull) if (c.visible) Culler.shared.cull(c, area, false);
       cullAll = false;
       toCull.clear();
+      const start = performance.now();
       app.render();
+      renderCost = performance.now() - start;
     });
   };
   /**
@@ -855,9 +867,10 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   // (map-tilemap.ts); on PixiJS's Canvas or WebGPU renderer, as sprites like the other layers.
   const chunkLayers = new Map<Layer, ChunkLayer>();
   const scaleK = () => world.scale.x * app.renderer.resolution;
-  const atlas = staticDrawing(app.renderer) === 'tilemap' ? new Atlas() : null;
+  const newPage = gpuPage(app.renderer as unknown as PageRenderer);
+  const atlas = staticDrawing(app.renderer) === 'tilemap' ? new Atlas(undefined, undefined, newPage) : null;
   // The animated base on pages of its own, smaller ones: the water's next frame sends its pages to the GPU again.
-  const baseAtlas = atlas ? new Atlas(1024) : null;
+  const baseAtlas = atlas ? new Atlas(1024, undefined, newPage) : null;
   /** A picture of a shape on a tile, drawn once, for the tilemap's atlas: the fog's diamond, a road. */
   const shapes = new Map<string, HTMLCanvasElement>();
   const shape = (name: string, draw: (g: CanvasRenderingContext2D) => void) => {
@@ -928,6 +941,21 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   let surface: WaterSurface | null = null;
   let rivers: RiverSurface | null = null;
   let current: ShaderSurface | null = null;
+  /** The tick the flowing river last moved on, and when it may next. */
+  let flowTick = -1;
+  let flowNext = 0;
+  /** Whether any corner of a river tile is on the screen, or within a tile of it. */
+  const riverShown = (river: ShaderSurface) => {
+    const at = river.mesh.geometry.getBuffer('aPosition').data as Float32Array;
+    const k = world.scale.x;
+    const x0 = -world.position.x / k - FLOW_PAD;
+    const y0 = -world.position.y / k - FLOW_PAD;
+    const x1 = x0 + app.renderer.screen.width / k + 2 * FLOW_PAD;
+    const y1 = y0 + app.renderer.screen.height / k + 2 * FLOW_PAD;
+    for (let i = 0; i < at.length; i += 2)
+      if (at[i] >= x0 && at[i] <= x1 && at[i + 1] >= y0 && at[i + 1] <= y1) return true;
+    return false;
+  };
   const gl = atlas ? (app.renderer as unknown as { gl: WebGLRenderingContext }).gl : null;
   // Pixi only logs some failures, so check the first draw before retiring the pictures.
   const installRiver = (next: ShaderSurface) => {
@@ -995,6 +1023,14 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
           },
           time: (ms, riversMoving = false) => {
             if (current) {
+              // Moving the river draws the whole map again, so it moves on the animated water's tick and not at the
+              // screen's rate (one draw then serves both), slower still where a draw costs much (#353), and not at
+              // all with no river on the screen.
+              const tick = Math.floor(ms / TICK_MS);
+              if (tick === flowTick || ms < flowNext) return;
+              flowTick = tick;
+              flowNext = ms + 3 * renderCost;
+              if (!riverShown(current)) return;
               current.uniforms.uTime = ms / 1000;
               redraw(null);
               return;
@@ -1222,6 +1258,9 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
  * What of the shader water moves with the terrain's animation, as of FreeCol's frames: the water unless the animation
  * is off (null: nothing moves), and the rivers only with all of it.
  */
+/** How far off the screen, in map pixels, a river tile still counts as shown. */
+const FLOW_PAD = 128;
+
 export const waterMotion = (terrain: TerrainAnimation): { rivers: boolean } | null =>
   terrain === 'off' ? null : { rivers: terrain === 'all' };
 

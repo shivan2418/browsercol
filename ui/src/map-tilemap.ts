@@ -359,7 +359,18 @@ export interface Entry {
 export interface Page {
   g: Pick<CanvasRenderingContext2D, 'clearRect' | 'drawImage'>;
   texture: Texture;
+  /**
+   * Send only this part of the page to the GPU; false when it cannot, and the whole page is sent. Without it the
+   * whole page is always sent.
+   */
+  upload?(x: number, y: number, w: number, h: number): boolean;
 }
+
+/** A part of a page drawn on since it was last sent to the GPU. */
+type Band = { x: number; y: number; w: number; h: number };
+/** More parts than this, or more than this share of the page, and the whole page is sent in one go. */
+const MOST_BANDS = 48;
+const MOST_SHARE = 0.5;
 
 /**
  * A new page of `size` pixels square: a canvas and a texture of it. The canvas is kept in memory, not on the GPU
@@ -371,6 +382,51 @@ const canvasPage = (size: number): Page => {
   return { g: canvas.getContext('2d', { willReadFrequently: true })!, texture: Texture.from(canvas) };
 };
 
+/** The little of PixiJS's WebGL renderer that gpuPage uses. */
+export interface PageRenderer {
+  gl: WebGLRenderingContext;
+  texture: {
+    getGlSource(source: unknown): { width: number; height: number; format: number; type: number };
+    bindSource(source: unknown, location?: number): void;
+  };
+}
+
+/**
+ * Pages that send only what was drawn on them to the GPU. A page is 2048 pixels square, 16 MB: sent whole for every
+ * few tiles that come on the screen, as PixiJS sends a texture, a moving map uploaded some ten of them a second.
+ * The part is copied to a canvas of its own size (in memory too, as the page is, for #424) and sent from there.
+ */
+export const gpuPage =
+  (renderer: PageRenderer) =>
+  (size: number): Page => {
+    const page = canvasPage(size);
+    const source = page.texture.source;
+    const canvas = source.resource as HTMLCanvasElement;
+    const part = document.createElement('canvas');
+    const g = part.getContext('2d', { willReadFrequently: true })!;
+    return {
+      ...page,
+      upload(x, y, w, h) {
+        const gl = renderer.gl;
+        if (gl.isContextLost()) return false;
+        // A page the GPU does not have yet is sent whole by this.
+        const tex = renderer.texture.getGlSource(source);
+        if (tex.width !== size || tex.height !== size) return false;
+        part.width = w;
+        part.height = h;
+        g.drawImage(canvas, x, y, w, h, 0, 0, w, h);
+        renderer.texture.bindSource(source, 0);
+        // As PixiJS sends the page itself, and left as PixiJS last set it, which it remembers.
+        const want = source.alphaMode === 'premultiply-alpha-on-upload';
+        const was = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL) as boolean;
+        if (was !== want) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, want);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, tex.format, tex.type, part);
+        if (was !== want) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, was);
+        return true;
+      },
+    };
+  };
+
 /**
  * The tilemaps' pictures, each once, on pages of 2048 pixels square (the most a weak GPU is sure to take is 4096),
  * with room round each. A whole tile's picture is drawn at the size the map's scale needs it to overlap its neighbours
@@ -378,7 +434,8 @@ const canvasPage = (size: number): Page => {
  * explored over) gives its slot back to the next picture of the same size.
  */
 export class Atlas {
-  private pages: (Page & { x: number; y: number; rowH: number; dirty: boolean })[] = [];
+  /** bands: what was drawn on the page since it was last sent, null for all of it. */
+  private pages: (Page & { x: number; y: number; rowH: number; dirty: boolean; bands: Band[] | null })[] = [];
   private entries = new Map<Picture, Entry>();
   private tileEntries = new Map<Picture, Entry>();
   /** Slots given back, by their size. */
@@ -447,7 +504,7 @@ export class Atlas {
         console.warn(`map atlas: all ${this.maxPages} pages are full; a picture is left out`);
         return null;
       }
-      p = { ...this.newPage(this.pageSize), x: 0, y: 0, rowH: 0, dirty: true };
+      p = { ...this.newPage(this.pageSize), x: 0, y: 0, rowH: 0, dirty: true, bands: null };
       this.pages.push(p);
     }
     const slot = { page: this.pages.length - 1, x: p.x, y: p.y, w, h };
@@ -485,6 +542,14 @@ export class Atlas {
       p.g.drawImage(e.pic, e.u + TILE_PAD - b / 2, e.v + TILE_PAD - b / 2, e.pic.width + b, e.pic.height + b);
     } else p.g.drawImage(e.pic, e.u, e.v);
     p.dirty = true;
+    // Slots are given out along rows, so what a moving map draws is mostly a run in one row: one band.
+    const { x, y, w, h } = e.slot;
+    const band = p.bands?.find((b) => b.y === y && b.h === h);
+    if (band) {
+      const end = Math.max(band.x + band.w, x + w);
+      band.x = Math.min(band.x, x);
+      band.w = end - band.x;
+    } else p.bands?.push({ x, y, w, h });
   }
 
   /** These pictures' pixels changed (the animated water's next frame): draw them again where the atlas holds them. */
@@ -506,7 +571,15 @@ export class Atlas {
     for (const p of this.pages)
       if (p.dirty) {
         p.dirty = false;
-        p.texture.source.update();
+        const bands = p.bands;
+        p.bands = [];
+        const parts =
+          !!bands &&
+          !!p.upload &&
+          bands.length <= MOST_BANDS &&
+          bands.reduce((a, b) => a + b.w * b.h, 0) <= MOST_SHARE * this.pageSize ** 2 &&
+          bands.every((b) => p.upload!(b.x, b.y, b.w, b.h));
+        if (!parts) p.texture.source.update();
       }
   }
 

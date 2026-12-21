@@ -247,6 +247,35 @@ describe('ChunkLayer', () => {
 });
 
 describe('Atlas', () => {
+  it('sends the GPU only the part of a page drawn on since it was last sent', () => {
+    const sent: string[] = [];
+    let can = true;
+    const page = (): Page => ({
+      ...fakePage(),
+      texture: { source: { update: () => sent.push('page') } } as unknown as Texture,
+      upload: (x, y, w, h) => {
+        if (can) sent.push(`${x},${y} ${w}x${h}`);
+        return can;
+      },
+    });
+    const atlas = new Atlas(512, 8, page);
+    const [a, b] = [atlas.acquire(pic(), false)!, atlas.acquire(pic(), false)!];
+    atlas.flush();
+    // A new page goes whole.
+    expect(sent).toEqual(['page']);
+    sent.length = 0;
+    // Two pictures side by side in a row are one part.
+    atlas.repaint([a.pic, b.pic]);
+    expect(sent).toEqual([`${a.slot.x},${a.slot.y} ${a.slot.w + b.slot.w}x${a.slot.h}`]);
+    sent.length = 0;
+    atlas.flush();
+    expect(sent).toEqual([]);
+    // A page that cannot send a part is sent whole.
+    can = false;
+    atlas.repaint([a.pic]);
+    expect(sent).toEqual(['page']);
+  });
+
   it('holds each picture once, however many chunks draw it', () => {
     const atlas = new Atlas(512, 8, fakePage);
     const p = pic();

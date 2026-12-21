@@ -19,6 +19,11 @@ const browser = await launchBrowser(browserNames()[0]);
 const [vw, vh] = arg('size', '1366x768').split('x').map(Number);
 const page = await browser.newPage({ viewport: { width: vw, height: vh } });
 page.on('pageerror', (e) => console.log('page error:', e.message));
+// --still: the terrain animations option off, as a baseline: nothing moves, so nothing is drawn while idle.
+if (process.argv.includes('--still'))
+  await page.addInitScript(() =>
+    localStorage.setItem('freecol.prefs', JSON.stringify({ freecol: { 'model.option.useTerrainAnimations': false } })),
+  );
 // The game starts in the Isometric view at full speed; only the switch to Top-down, which is what is timed, is slowed.
 await page.goto(
   `${server.url}?skipstart&preset=${arg('preset', 'pan-large')}${process.argv.includes('--grid') ? '&tdgrid' : ''}${process.argv.includes('--tour') ? '&tdlabel' : ''}${arg('map', '') ? `&map=${arg('map', '')}` : ''}${process.argv.includes('--label') ? '&tdlabel' : ''}${process.argv.includes('--xy') ? '&tdxy' : ''}${arg('core', '') ? `&tdcore=${arg('core', '')}` : ''}${arg('ranges', '') ? `&tdranges=${arg('ranges', '')}` : ''}${arg('sample', '') ? `&tdsample=${arg('sample', '')}` : ''}`,
@@ -188,6 +193,80 @@ if (arg('wheel', '')) {
   }
   await new Promise((ok) => setTimeout(ok, 2500));
 }
+// --profile: a processor profile of five idle seconds and of the drag (--pan): where the time goes, by function.
+const profiler = process.argv.includes('--profile') ? await page.context().newCDPSession(page) : null;
+type Profile = {
+  nodes: { id: number; children?: number[]; callFrame: { functionName: string; url: string; lineNumber: number } }[];
+  samples: number[];
+  timeDeltas: number[];
+};
+const hot = (label: string, profile: Profile) => {
+  const self = new Map<string, number>();
+  const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+  let total = 0;
+  profile.samples.forEach((id, i) => {
+    const f = byId.get(id)!.callFrame;
+    const name = `${f.functionName || '(anonymous)'} ${f.url.split('/').pop()?.split('?')[0] ?? ''}:${f.lineNumber + 1}`;
+    self.set(name, (self.get(name) ?? 0) + profile.timeDeltas[i]);
+    total += profile.timeDeltas[i];
+  });
+  // The Engine's time (FreeCol's Java, compiled), by the first of the game's own functions that called into it.
+  const parent = new Map<number, number>();
+  for (const n of profile.nodes) for (const c of n.children ?? []) parent.set(c, n.id);
+  const engine = (id: number) => /^(java|net\.sf|org\.)/.test(byId.get(id)!.callFrame.functionName);
+  const callers = new Map<string, number>();
+  profile.samples.forEach((id, i) => {
+    if (!engine(id)) return;
+    let at: number | undefined = id;
+    const chain: string[] = [];
+    while (at !== undefined && chain.length < 3) {
+      if (!engine(at)) {
+        const f = byId.get(at)!.callFrame;
+        chain.push(`${f.functionName || '(anonymous)'}:${f.lineNumber + 1}`);
+      }
+      at = parent.get(at);
+    }
+    const key = chain.join(' < ');
+    callers.set(key, (callers.get(key) ?? 0) + profile.timeDeltas[i]);
+  });
+  const engineMs = [...callers.values()].reduce((a, b) => a + b, 0) / 1000;
+  if (engineMs > 20) {
+    console.log(`${label}: Engine ${engineMs.toFixed(0)} ms, called from`);
+    for (const [name, t] of [...callers].sort((a, b) => b[1] - a[1]).slice(0, 5))
+      console.log(`  ${(t / 1000).toFixed(0).padStart(6)} ms  ${name}`);
+  }
+  const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 14);
+  console.log(`${label}: ${(total / 1000).toFixed(0)} ms sampled`);
+  for (const [name, t] of top) console.log(`  ${(t / 1000).toFixed(0).padStart(6)} ms  ${name}`);
+};
+if (profiler) {
+  await profiler.send('Performance.enable');
+  const busy = async () => {
+    const { metrics } = (await profiler.send('Performance.getMetrics')) as {
+      metrics: { name: string; value: number }[];
+    };
+    return metrics.find((m) => m.name === 'TaskDuration')!.value;
+  };
+  const before = await busy();
+  await profiler.send('Profiler.enable');
+  await profiler.send('Profiler.start');
+  const frames = await page.evaluate(
+    () =>
+      new Promise<number>((done) => {
+        let n = 0;
+        const end = performance.now() + 5000;
+        const tick = (now: number) => {
+          n++;
+          if (now < end) requestAnimationFrame(tick);
+          else done(n);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  console.log(`idle: ${frames} frames in 5 s, main thread busy ${(((await busy()) - before) * 1000).toFixed(0)} ms`);
+  hot('idle', ((await profiler.send('Profiler.stop')) as { profile: Profile }).profile);
+  await profiler.send('Profiler.start');
+}
 // --pan: drag the map a long way and say how long the frames took.
 if (process.argv.includes('--pan')) {
   await page.evaluate(() => {
@@ -201,12 +280,44 @@ if (process.argv.includes('--pan')) {
     };
     requestAnimationFrame(tick);
   });
+  // What the GPU is sent while the map moves, whatever the machine: textures uploaded, and draws.
+  await page.evaluate(() => {
+    const w = window as unknown as { __gl: { uploads: number; megapixels: number; draws: number } };
+    w.__gl = { uploads: 0, megapixels: 0, draws: 0 };
+    const proto = WebGL2RenderingContext.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
+    for (const name of ['texSubImage2D', 'texImage2D']) {
+      const real = proto[name];
+      proto[name] = function (this: unknown, ...a: unknown[]) {
+        const src = a[a.length - 1] as { width?: number; height?: number } | null;
+        const [sw, sh] =
+          a.length >= 9
+            ? [a[name === 'texImage2D' ? 3 : 4], a[name === 'texImage2D' ? 4 : 5]]
+            : [src?.width, src?.height];
+        w.__gl.uploads++;
+        w.__gl.megapixels += (Number(sw ?? 0) * Number(sh ?? 0)) / 1e6;
+        return real.apply(this, a);
+      };
+    }
+    for (const name of ['drawElements', 'drawElementsInstanced', 'drawArrays']) {
+      const real = proto[name];
+      proto[name] = function (this: unknown, ...a: unknown[]) {
+        w.__gl.draws++;
+        return real.apply(this, a);
+      };
+    }
+  });
+  // The middle button pans; the left one held is a Go To. West over land: four legs away, four back, four away.
   for (let leg = 0; leg < 12; leg++) {
-    await page.mouse.move(800, 500);
-    await page.mouse.down();
-    for (let i = 1; i <= 30; i++) await page.mouse.move(800 - i * 20, 500 - i * 12);
-    await page.mouse.up();
+    const way = leg >= 4 && leg < 8 ? -1 : 1;
+    const [x, y] = way > 0 ? [200, 140] : [800, 500];
+    await page.mouse.move(x, y);
+    await page.mouse.down({ button: 'middle' });
+    for (let i = 1; i <= 30; i++) await page.mouse.move(x + way * i * 20, y + way * i * 12);
+    await page.mouse.up({ button: 'middle' });
   }
+  const gpu = await page.evaluate(
+    () => (window as unknown as { __gl: { uploads: number; megapixels: number; draws: number } }).__gl,
+  );
   const frames = await page.evaluate(() => (window as unknown as { __frames: number[] }).__frames);
   const sorted = [...frames].sort((a, b) => a - b);
   const total = frames.reduce((a, b) => a + b, 0);
@@ -215,6 +326,10 @@ if (process.argv.includes('--pan')) {
       `95% ${sorted[Math.floor(frames.length * 0.95)].toFixed(1)} ms, worst ${sorted[frames.length - 1].toFixed(1)} ms, ` +
       `over 50 ms: ${frames.filter((f) => f > 50).length}`,
   );
+  console.log(
+    `pan: ${gpu.uploads} texture uploads of ${gpu.megapixels.toFixed(0)} megapixels in all, ${(gpu.draws / frames.length).toFixed(0)} draws a frame`,
+  );
+  if (profiler) hot('drag', ((await profiler.send('Profiler.stop')) as { profile: Profile }).profile);
 }
 const file = path.join(dist, '../.cache', arg('out', 'topdown-time.png'));
 fs.writeFileSync(file, await page.screenshot());
