@@ -467,7 +467,8 @@ export class Atlas {
       // A see-through picture over the ground (a river) reaches a pixel farther than the ground does: where the next
       // tile's ground fades out over this one, its river must already be whole, or the ground shows through as a line.
       const over = seeThrough(e.pic) ? 1 : 0;
-      const m = this.bleed > 0 ? Math.min(TILE_PAD, Math.ceil(this.bleed / 2) + 1 + over) : 0;
+      // Even at 2x, linear filtering samples the transparent padding beside an unextended square.
+      const m = Math.min(TILE_PAD, Math.ceil(this.bleed / 2) + 1 + over);
       if (m > 0) {
         p.g.drawImage(e.pic, 0, 0, 1, 1, x - m, y - m, m, m);
         p.g.drawImage(e.pic, w - 1, 0, 1, 1, x + w, y - m, m, m);

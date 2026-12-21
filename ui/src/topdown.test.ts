@@ -17,7 +17,60 @@ import { staticScene, UNIT_FIT, unitScene, type MapView, type Op, type Recipe } 
 import fs from 'node:fs';
 import path from 'node:path';
 import { drawFlat, flatSrc, FLAT, hasColour, lookOf, riverSides } from './topdown-art';
+import { riverAtlas, riverNet } from './topdown-rivers';
 import { initialView, reduce, switchView, type MapFacts, type ViewEvent } from './view';
+
+it('tapers the three headwaters and carries them into one shared outlet at a four-way junction', () => {
+  const { stretches } = riverNet(4, 3, 'aaaaaaaoaaaa', [
+    [1, 0, 1, '0010'],
+    [0, 1, 1, '0100'],
+    [1, 2, 1, '1000'],
+    [1, 1, 2, '1211'],
+    [2, 1, 2, '0202'],
+  ]);
+  for (const i of [1, 4, 9]) expect(stretches.get(i)![0].widths[0]).toBe(0);
+  const junction = stretches.get(5)!;
+  const outlet = junction.find((s) => s.to[0] > 1.8)!;
+  expect(junction.filter((s) => s.to[0] > 1.8)).toHaveLength(1);
+  for (const arm of junction.filter((s) => s !== outlet)) {
+    expect(arm.to).toEqual(outlet.from);
+    expect(arm.far[1]).toBe(outlet.far[0]);
+    expect(arm.widths[2]).toBe(outlet.widths[0]);
+  }
+});
+
+it('feeds both outlets at the same point when a tributary enters a delta', () => {
+  const n = riverNet(3, 2, 'ooaaaa', [
+    [0, 1, 1, '1100'],
+    [1, 1, 1, '1101'],
+    [2, 1, 1, '0001'],
+  ]);
+  const delta = n.stretches.get(4)!;
+  const incoming = delta.find((s) => s.from[0] > 1.8)!;
+  expect(
+    delta.filter(
+      (s) =>
+        s !== incoming && s.from[0] === incoming.to[0] && s.from[1] === incoming.to[1] && s.far[0] === incoming.far[1],
+    ),
+  ).toHaveLength(2);
+});
+
+it('shares bank and current samples on both sides of a river crossing', () => {
+  const n = riverNet(3, 1, 'aao', [
+    [0, 0, 1, '0100'],
+    [1, 0, 1, '0101'],
+  ]);
+  expect(riverAtlas(n, 64)).toBeNull();
+  const { data, cols } = riverAtlas(n, 512)!;
+  let wet = 0;
+  for (let y = 0; y <= 64; y++) {
+    const i = 4 * (cols * y + 64);
+    expect(data.slice(i, i + 4)).toEqual(data.slice(i + 4, i + 8));
+    if (data[i] < 128) wet++;
+  }
+  expect(wet).toBeGreaterThan(3);
+  expect(wet).toBeLessThan(10);
+});
 
 afterEach(() => {
   setView('isometric');

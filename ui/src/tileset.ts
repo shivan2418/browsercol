@@ -361,6 +361,7 @@ export const fadeFrom = (d: Direction): string => `${FADE}${d}`;
  * scene is `base`, `below`, the units, then `above`.
  */
 export interface StaticScene {
+  topRivers?: RiverNet;
   /** The animated base tiles, marked `base`, which MapViewer paints first. */
   base: Op[];
   /** The terrain, transitions, fog, items and settlements, under the units. */
@@ -376,8 +377,8 @@ export function staticScene(
   colonyLabels: ColonyLabels = 1,
   water: WaterDrawing = 'flipbook',
 ): StaticScene {
-  const { ops, baseEnd, unitsAt } = build(map, res, colonyLabels, water);
-  return { base: ops.slice(0, baseEnd), below: ops.slice(baseEnd, unitsAt), above: ops.slice(unitsAt) };
+  const { ops, baseEnd, unitsAt, topRivers } = build(map, res, colonyLabels, water);
+  return { topRivers, base: ops.slice(0, baseEnd), below: ops.slice(baseEnd, unitsAt), above: ops.slice(unitsAt) };
 }
 
 /** The scene's units in `map.units` order, which go between the static scene's `below` and `above`. */
@@ -481,7 +482,7 @@ function build(
   res: Resources,
   colonyLabels: ColonyLabels,
   waterDrawing: WaterDrawing,
-): { ops: Op[]; baseEnd: number; unitsAt: number } {
+): { ops: Op[]; baseEnd: number; unitsAt: number; topRivers?: RiverNet } {
   const { w, h } = map;
   const ops: Op[] = [];
   /** The Top-down view (#530): placeholder terrain, flat colours, in place of the Isometric view's art. */
@@ -952,7 +953,7 @@ function build(
     });
   }
   endPass();
-  return { ops, baseEnd, unitsAt };
+  return { ops, baseEnd, unitsAt, topRivers: net ?? undefined };
 }
 
 /**
