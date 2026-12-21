@@ -4,7 +4,7 @@
 // A river runs through a point near the middle of each of its tiles and crosses a tile's side near that side's middle,
 // so it reads at a glance which tiles it is on; a small zigzag keeps it from being a canal. It widens with the tiles
 // upstream of it, flares where it meets the sea, and simply stops at its source. Its water is a painted strip
-// (ui/topdown/river-strip.webp) run along the channel, and the land beside it is a little darker and greener.
+// (ui/topdown/river-strip.webp) run along the channel, and the land beside it is a little darker.
 //
 // Which way a river flows, and so how wide it is, comes from the whole map, so the rivers are worked out once for a
 // map (riverNet). A tile's picture is drawn from the stretches of its own tile and the eight round it.
@@ -318,8 +318,8 @@ export function riverDistance(fx: number, fy: number): number {
 let strip: { data: Uint8ClampedArray; w: number } | null = null;
 /** Strip pixels to a picture pixel: the strip's water is 20 pixels across. */
 const STRIP = 10 / (T * 0.075);
-/** The colour the land beside a river turns toward. */
-const LUSH = [98, 148, 64];
+/** The land beside a river is a little darker, in its own colour: a green bank would hide which ground it is. */
+const LUSH = [58, 62, 30];
 
 /** The picture a river tile's name stands for, T by T: the water, and the greener land beside it. */
 export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
@@ -376,7 +376,7 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
         (dry(lx, ly) * (1 - lu + lx) + dry(lx + 1, ly) * (lu - lx)) * (1 - lv + ly) +
         (dry(lx, ly + 1) * (1 - lu + lx) + dry(lx + 1, ly + 1) * (lu - lx)) * (lv - ly);
       const lush =
-        0.38 * smooth(0.5, 0.95, land) * smooth(T * 0.34, T * 0.02, dist + T * 0.1 * noise(wx / 1.1, wy / 1.1, 93));
+        0.22 * smooth(0.5, 0.95, land) * smooth(T * 0.34, T * 0.02, dist + T * 0.1 * noise(wx / 1.1, wy / 1.1, 93));
       // The calm stretch where the channel is narrow, the deep one where it is wide.
       const deep = smooth(0.05, 0.07, f.width[i] / T);
       const sx = ((Math.floor(f.along[i] * STRIP) % strip.w) + strip.w) % strip.w;
