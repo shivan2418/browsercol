@@ -175,7 +175,7 @@ void main() {
     // 2 Clear water: the bed shows through the shallows and darkens with depth; ripples bend it and catch the light.
     d = sd + 1.8 * (vnoise(p / 11.0) - 0.5) + 0.7 * (vnoise(p / 3.5) - 0.5);
     float deep = max(-d, 0.0);
-    vec2 q = vec2((s - t * 26.0) / 15.0, u / 6.0);
+    vec2 q = vec2((s - t * 8.0) / 15.0, u / 6.0);
     float h0 = fbm(q), hx = fbm(q + vec2(0.09, 0.0)), hy = fbm(q + vec2(0.0, 0.09));
     vec2 nrm = vec2(hx - h0, hy - h0) * 10.0;
     vec2 bp = p + nrm * 5.0;

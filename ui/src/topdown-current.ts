@@ -46,6 +46,11 @@ float vnoise(vec2 p) {
   u = u*u*(3.0 - 2.0*u);
   return mix(mix(hash(i), hash(i + vec2(1.0,0.0)), u.x), mix(hash(i + vec2(0.0,1.0)), hash(i + vec2(1.0,1.0)), u.x), u.y);
 }
+float fbm(vec2 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 3; i++) { s += a*vnoise(p); p = p*2.03 + 17.0; a *= 0.5; }
+  return s;
+}
 void main() {
   vec4 f = texture(uChannel, vUV);
   float soft = vnoise(vMap / 7.0);
@@ -57,14 +62,22 @@ void main() {
   float wave = dot(phase, vClock);
   float d; vec3 col; vec3 bank; float bankA;
   if (uStyle < 0.5) {
-    // The look: dark water in the colour of its country (vTone), low between earth banks.
-    d = d0 + 1.3*(soft - 0.5) + 0.5*(fine - 0.5);
-    float depth = smoothstep(0.0, -2.2, d);
-    col = mix(vTone*1.45 + 0.04, vTone, depth) * (0.9 + 0.2*soft);
-    col += 0.06*sin(2.6*d + 5.0*soft)*smoothstep(0.0, 0.9, wave + 1.2*(fine - 0.5))*depth;
-    col += 0.2*smoothstep(1.25, 1.6, wave + 0.9*(soft - 0.5) + 0.9*fine)*depth;
-    bank = mix(vec3(0.32,0.25,0.14), vec3(0.14,0.11,0.06), 1.0 - smoothstep(0.0, 1.6, d)) * (0.85 + 0.3*fine);
-    bankA = 0.6*(1.0 - smoothstep(0.8, 3.0, d + 1.4*(wide - 0.5)));
+    // The look: clear water. The bed shows through the shallows and darkens with depth, to the colour of the
+    // river's country (vTone); slow ripples bend the bed and catch the light.
+    d = d0 + 1.5*(soft - 0.5) + 0.6*(fine - 0.5);
+    float deep = max(-d, 0.0);
+    // The field holds how far downstream as an angle, so the ripples are drawn round a circle and repeat along it.
+    vec2 turn = vec2(wave, phase.y*vClock.x - phase.x*vClock.y);
+    vec2 q = turn*1.3 + vec2(d/5.0 + 2.0*wide, 3.0*soft);
+    float h0 = fbm(q), hx = fbm(q + vec2(0.09, 0.0)), hy = fbm(q + vec2(0.0, 0.09));
+    vec2 nrm = vec2(hx - h0, hy - h0) * 10.0;
+    vec2 bp = vMap + nrm*3.0;
+    vec3 bed = mix(vec3(0.50,0.43,0.28), vec3(0.27,0.27,0.19), vnoise(bp/3.2)) * (0.85 + 0.3*vnoise(bp/1.5));
+    vec3 thru = exp(-deep*vec3(0.60,0.27,0.22));
+    col = bed*thru + mix(vec3(0.03,0.14,0.18), vTone*0.7, 0.6)*(1.0 - thru.g);
+    col += 0.2*smoothstep(0.75, 1.25, nrm.x*1.3 + nrm.y*0.9 + 0.25)*smoothstep(1.0, 4.0, deep);
+    bank = vec3(0.11,0.09,0.05);
+    bankA = 0.5*(1.0 - smoothstep(0.0, 4.5, d));
   } else if (uStyle < 1.5) {
     // A: sand banks. The coast in small: a strip of pale sand and gravel, clear water, a line of foam at the edge.
     d = d0 + 1.8*(soft - 0.5) + 0.8*(fine - 0.5);
