@@ -358,16 +358,23 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
     for (let hy = 0; hy < H; hy++)
       for (let hx = 0; hx < H; hx++)
         tiles[hy * H + hx] = code(Math.floor((wx0 + 2 * hx) / T), Math.floor((wy0 + 2 * hy) / T)) === 'l' ? 1 : 0;
-    const rim = blur(tiles, T * 0.16);
+    // Blurred wide enough that the outer corners come out round and the inner ones fill in, and two tiles that
+    // touch at a corner join into one water: a lake of several tiles is one rounded shape, not a block of squares.
+    const rim = blur(tiles, T * 0.25);
     for (let i = 0; i < H * H; i++) covered[i] = Math.max(covered[i], smooth(0.38, 0.48, rim[i]));
     each((_, px, py, o) => {
       const r = sample(rim, px, py);
       if (r < 0.1) return;
       const [wx, wy] = [(wx0 + px) / T, (wy0 + py) / T];
-      const v = r + 0.15 * noise(wx / 0.55, wy / 0.55, 71) + 0.06 * noise(wx / 0.2, wy / 0.2, 72);
+      // The shore bows in and out over a tile or two, with smaller bays on that.
+      const v =
+        r +
+        0.11 * noise(wx / 1.4, wy / 1.4, 74) +
+        0.12 * noise(wx / 0.55, wy / 0.55, 71) +
+        0.05 * noise(wx / 0.2, wy / 0.2, 72);
       const a = smooth(0.4, 0.46, v + 0.04 * noise(wx / 0.06, wy / 0.06, 73));
       const pale = 0.32 * (1 - smooth(0.46, 0.64, v));
-      const dark = 1 - 0.22 * smooth(0.6, 0.95, v);
+      const dark = 1 - 0.16 * smooth(0.62, 1.05, v);
       const damp = 1 - 0.12 * smooth(0.25, 0.42, v) * (1 - a);
       const t = texAt(px, py);
       for (let k = 0; k < 3; k++) {

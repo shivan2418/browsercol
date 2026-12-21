@@ -97,7 +97,7 @@ export function riverNet(
         const inland = codes[n] === 'l';
         if (inland) lakeMouth.add(i);
         // Far enough out to reach the water: a lake's shore is a little inside its tile.
-        const out = inland ? 0.72 : 0.92;
+        const out = inland ? 0.6 : 0.92;
         mouth.set(i, [x + 0.5 + out * dx, y + 0.5 + out * dy]);
         pos.set(i, [x + 0.5 + 0.1 * dx, y + 0.5 + 0.1 * dy]);
       } else if (codes[n] === '?' && !loose.has(i)) loose.set(i, [x + 0.5 + 0.5 * dx, y + 0.5 + 0.5 * dy]);
