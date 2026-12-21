@@ -333,6 +333,11 @@ if (process.argv.includes('--pan')) {
 }
 const file = path.join(dist, '../.cache', arg('out', 'topdown-time.png'));
 fs.writeFileSync(file, await page.screenshot());
+// --frames n: n more shots, --every ms apart (default 700), as name-1.png and on, to see what moves.
+for (let i = 1; i <= Number(arg('frames', '0')); i++) {
+  await page.waitForTimeout(Number(arg('every', '700')));
+  fs.writeFileSync(file.replace(/\.png$/, `-${i}.png`), await page.screenshot());
+}
 console.log(file);
 await browser.close();
 server.close();
