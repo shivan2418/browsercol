@@ -27,6 +27,9 @@ def tint(name, a):
     if name not in TINT:
         return a
     grey, mul = TINT[name]
+    if name == 'swamp':
+        # The swamp's pools were painted near black: in the game they read as holes. The darks are lifted.
+        a = a ** .62
     if name == 'prairie':
         # Prairie is dry yellow grass all over: its greener patches read as grassland, so they go yellow, a shade darker.
         a = a.copy()

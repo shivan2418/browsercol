@@ -392,7 +392,8 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
         const w = clear ? fresh * (1 - salt) + clear.d[seaAt + k] * salt : fresh;
         o[i * 4 + k] = cover > 0 ? (w * water + LUSH[k] * lush * (1 - water)) / cover : 0;
       }
-      o[i * 4 + 3] = 255 * cover;
+      // Into a lake the river fades out at the shore: the lake's own water takes over, with no stroke lying on it.
+      o[i * 4 + 3] = 255 * cover * (intoLake ? 1 - salt : 1);
     }
   g.putImageData(out, 0, 0);
   return canvas;
