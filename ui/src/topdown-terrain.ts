@@ -200,7 +200,10 @@ export function paintedSrc(codes: string, shades: string, w: number, h: number, 
 }
 
 /** The art's files by name (`tex-plains`, `edge-coast`, `fill-coast`), as the bundler serves them. */
-const FILES = import.meta.glob<string>('../topdown/*.webp', { eager: true, query: '?url', import: 'default' });
+const FILES = import.meta.glob('../topdown/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<
+  string,
+  string
+>;
 /** The names of all the art's files. */
 export const artNames = (): string[] => Object.keys(FILES).map((p) => p.slice(p.lastIndexOf('/') + 1, -'.webp'.length));
 const urlOf = (name: string) => FILES[`../topdown/${name}.webp`];
