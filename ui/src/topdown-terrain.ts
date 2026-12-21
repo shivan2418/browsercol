@@ -9,7 +9,7 @@
 // steps at a tile's edge. A tile's picture depends only on the tile and its eight neighbours, which its name carries,
 // so tiles are drawn one at a time and only when they are needed.
 import { T } from './projection';
-import { DEEP, GROUNDS, PAINTED, SHADE, SHADOW, UNKNOWN, parseTile, rank, type Pixels } from './topdown-ground';
+import { DEEP, GROUNDS, PAINTED, SHADE, SHADOW, UNKNOWN, WARMTH, parseTile, rank, type Pixels } from './topdown-ground';
 import { groundWorkers, type GroundWorkers } from './topdown-ground-client';
 
 let on = import.meta.env.MODE !== 'test';
@@ -190,6 +190,37 @@ export function shadeCodes(
   return shades;
 }
 
+/**
+ * How warm the country round every tile is, 0 (arctic) to 9 (tropics), row by row: the warmth of the land within
+ * a few tiles, nearer land counting more. The sea takes its colour from it. Where no land is near it is '-'.
+ */
+export function warmthCodes(codes: string, w: number, h: number): string {
+  if (warm && warm.codes === codes && warm.w === w) return warm.out;
+  const R = 4;
+  const weight: number[] = [];
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) weight.push(Math.exp(-(dx * dx + dy * dy) / 8));
+  let out = '';
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      let [sum, total] = [0, 0];
+      for (let dy = -R; dy <= R; dy++) {
+        if (y + dy < 0 || y + dy >= h) continue;
+        for (let dx = -R; dx <= R; dx++) {
+          if (x + dx < 0 || x + dx >= w) continue;
+          const t = WARMTH[codes[(y + dy) * w + x + dx]];
+          if (t === undefined) continue;
+          const k = weight[(dy + R) * (2 * R + 1) + dx + R];
+          sum += t * k;
+          total += k;
+        }
+      }
+      out += total ? String(Math.round((9 * sum) / total)) : '-';
+    }
+  warm = { codes, w, out };
+  return out;
+}
+let warm: { codes: string; w: number; out: string } | null = null;
+
 /** The name of a tile's painted picture, from every tile's code (groundCodes) and shade (shadeCodes). */
 export function paintedSrc(codes: string, shades: string, w: number, h: number, x: number, y: number): string {
   const inside = (nx: number, ny: number) => nx >= 0 && ny >= 0 && nx < w && ny < h;
@@ -200,7 +231,15 @@ export function paintedSrc(codes: string, shades: string, w: number, h: number, 
       near += inside(x + dx, y + dy) ? codes[(y + dy) * w + x + dx] : UNKNOWN;
       shade += inside(x + dx, y + dy) ? shades[(y + dy) * w + x + dx] : '-';
     }
-  return `${PAINTED}${x}:${y}:${near}:${shade}`;
+  // A coast is painted in the colours of its climate: the nine tiles' warmth is part of what its picture is.
+  let climate = '';
+  if (/[os]/.test(near) && /[a-i]/.test(near)) {
+    const warmth = warmthCodes(codes, w, h);
+    climate = ':';
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) climate += inside(x + dx, y + dy) ? warmth[(y + dy) * w + x + dx] : '-';
+  }
+  return `${PAINTED}${x}:${y}:${near}:${shade}${climate}`;
 }
 
 /** The art's files by name (`tex-plains`, `edge-coast`, `fill-coast`), as the bundler serves them. */

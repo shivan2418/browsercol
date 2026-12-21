@@ -150,9 +150,51 @@ export const DEEP = 0.75;
 export const SHADE = 0.28;
 export const SHADOW = [20, 30, 20];
 
+/** How warm a ground's country is, 0 (arctic) to 1 (tropics), by its code: FreeCol's temperatures for them. */
+export const WARMTH: Record<string, number> = {
+  a: 0.75,
+  b: 0.15,
+  c: 0.42,
+  d: 0.7,
+  e: 1,
+  f: 0.6,
+  g: 0.45,
+  h: 0.8,
+  i: 0,
+};
+
+/**
+ * The sea's and the beach's colours by climate, as [how much colour is left, red, green and blue kept]: cold, mild
+ * and tropical. The textures are painted tropical: turquoise shallows on yellow sand. In the cold the shallows are
+ * dark steel water on grey shingle.
+ */
+const SEA_GRADE = [
+  [0.4, 0.56, 0.62, 0.78],
+  [0.75, 0.8, 0.84, 0.95],
+  [1, 1, 1, 1],
+];
+const SAND_GRADE = [
+  [0.25, 0.7, 0.72, 0.76],
+  [0.8, 0.93, 0.92, 0.91],
+  [1, 1, 1, 1],
+];
+/** A grade for a warmth of 0 to 1: cold up to 0.1, mild at 0.55, tropical from 0.9. */
+const gradeAt = (grades: number[][], warmth: number, out: number[]) => {
+  const t = warmth < 0.55 ? Math.max(0, (warmth - 0.1) / 0.45) : 1 + Math.min(1, (warmth - 0.55) / 0.35);
+  const i = Math.min(1, Math.floor(t));
+  const f = t - i;
+  for (let k = 0; k < 4; k++) out[k] = grades[i][k] * (1 - f) + grades[i + 1][k] * f;
+  return out;
+};
+/** A colour (at `o` in `rgb`) graded: greyed toward its own lightness, then tinted. */
+const graded = (rgb: ArrayLike<number>, o: number, g: number[], k: number) => {
+  const light = 0.3 * rgb[o] + 0.59 * rgb[o + 1] + 0.11 * rgb[o + 2];
+  return (light + (rgb[o + k] - light) * g[0]) * g[k + 1];
+};
+
 /** What a tile's name says: where it is, the nine tiles' codes and shade, and what its picture is made from. */
 export function parseTile(name: string) {
-  const [xs, ys, near, shade = ''] = name.slice(PAINTED.length).split(':');
+  const [xs, ys, near, shade = '', climate = ''] = name.slice(PAINTED.length).split(':');
   const own = near[4];
   const ranks = new Set<number>();
   for (let i = 0; i < near.length; i++) if (near[i] !== UNKNOWN) ranks.add(rank(near[i]));
@@ -170,12 +212,12 @@ export function parseTile(name: string) {
   if (wet && lands.length) files.push('tex-desert', 'edge-coast');
   if (lake) files.push('tex-freshwater');
   if (wet) files.push('tex-ocean', 'tex-highSeas', 'tex-shallows');
-  return { x: Number(xs), y: Number(ys), near, shade, own, lands, lake, wet, plain, files };
+  return { x: Number(xs), y: Number(ys), near, shade, climate, own, lands, lake, wet, plain, files };
 }
 
 /** A painted tile's picture, T by T, as its pixels' red, green, blue and alpha. `file` gives a file's pixels. */
 export function groundPixels(name: string, file: (name: string) => Pixels): Uint8ClampedArray {
-  const { x, y, near, shade, own, lands, lake, wet } = parseTile(name);
+  const { x, y, near, shade, climate, own, lands, lake, wet } = parseTile(name);
   const beach = wet;
   const S = TEXTURE_TILES * T;
   const out = new Uint8ClampedArray(T * T * 4);
@@ -257,6 +299,19 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
   const isDeep = nine.map((c) => (c === 's' ? 1 : 0));
   const isLand = nine.map((c) => (rank(c) >= 0 ? 1 : 0));
   const anyDeep = isDeep.includes(1);
+  const isDesert = nine.map((c) => (c === 'a' ? 1 : 0));
+  // How warm the nine tiles' country is, 0 to 1; a name that does not say is a tropical coast, as the art is painted.
+  const warmth = Array.from({ length: 9 }, (_, n) =>
+    climate[n] >= '0' && climate[n] <= '9' ? Number(climate[n]) / 9 : -1,
+  );
+  const known = warmth.filter((v) => v >= 0);
+  const usual = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
+  for (let n = 0; n < 9; n++) if (warmth[n] < 0) warmth[n] = usual;
+  const tropical = warmth.every((v) => v >= 0.9);
+  const [seaGrade, sandGrade] = [
+    [1, 1, 1, 1],
+    [1, 1, 1, 1],
+  ];
   /** Every pixel of the tile itself, with where it is in the window. */
   const each = (f: (i: number, px: number, py: number, o: number) => void) => {
     for (let py = MARGIN; py < MARGIN + T; py++)
@@ -295,6 +350,18 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
       const inner = s < 0 ? 1 : inside(within, px, py);
       const t = texAt(px, py);
       for (let k = 0; k < 3; k++) img[o + k] = (s < 0 ? 0 : sheet.d[s + k] * (1 - inner)) + sand.d[t + k] * inner;
+      if (tropical) return;
+      // The climate's colours: the sheet's painted water as the sea, its sand as the beach. A desert's own sand
+      // stays as it is.
+      const here = about(warmth, px, py);
+      gradeAt(SEA_GRADE, here, seaGrade);
+      gradeAt(SAND_GRADE, here, sandGrade);
+      const wet = sample(water!, px, py);
+      const dry = (1 - wet) * (1 - about(isDesert, px, py));
+      const [r, g, b] = [img[o], img[o + 1], img[o + 2]];
+      const was = [r, g, b];
+      for (let k = 0; k < 3; k++)
+        img[o + k] = was[k] * (1 - wet - dry) + graded(was, 0, seaGrade, k) * wet + graded(was, 0, sandGrade, k) * dry;
     });
   } else if (lands.length) {
     // No water near: the lowest ground here is under everything.
@@ -432,8 +499,9 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
       }
     }
     const t = texAt(px, py);
+    if (!tropical) gradeAt(SEA_GRADE, about(warmth, px, py), seaGrade);
     for (let k = 0; k < 3; k++) {
-      const clear = sea.clear.d[t + k];
+      const clear = tropical ? sea.clear.d[t + k] : graded(sea.clear.d, t, seaGrade, k);
       let w = sea.ocean.d[t + k] * (1 - deep) + sea.high.d[t + k] * deep;
       w = w * (1 - close) + clear * close;
       w = w * (1 - reach) + clear * reach;
