@@ -17,7 +17,27 @@ import { staticScene, UNIT_FIT, unitScene, type MapView, type Op, type Recipe } 
 import fs from 'node:fs';
 import path from 'node:path';
 import { drawFlat, flatSrc, FLAT, hasColour, lookOf, riverSides } from './topdown-art';
+import { riverNet } from './topdown-rivers';
 import { initialView, reduce, switchView, type MapFacts, type ViewEvent } from './view';
+
+it('tapers the three headwaters and carries them into one shared outlet at a four-way junction', () => {
+  const { stretches } = riverNet(4, 3, 'aaaaaaaoaaaa', [
+    [1, 0, 1, '0010'],
+    [0, 1, 1, '0100'],
+    [1, 2, 1, '1000'],
+    [1, 1, 2, '1211'],
+    [2, 1, 2, '0202'],
+  ]);
+  for (const i of [1, 4, 9]) expect(stretches.get(i)![0].widths[0]).toBe(0);
+  const junction = stretches.get(5)!;
+  const outlet = junction.find((s) => s.to[0] > 1.8)!;
+  expect(junction.filter((s) => s.to[0] > 1.8)).toHaveLength(1);
+  for (const arm of junction.filter((s) => s !== outlet)) {
+    expect(arm.to).toEqual(outlet.from);
+    expect(arm.far[1]).toBe(outlet.far[0]);
+    expect(arm.widths[2]).toBe(outlet.widths[0]);
+  }
+});
 
 afterEach(() => {
   setView('isometric');
