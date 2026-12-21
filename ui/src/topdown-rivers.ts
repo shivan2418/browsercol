@@ -19,6 +19,8 @@ export const RIVER = 'tdr:';
 /** How far from the water's edge the drawing reaches, in pixels: the greener land beside it. */
 const REACH = T * 0.3;
 const TIDAL_TILES = 2;
+/** How far up a river the water of the lake it runs into shows, in tiles. */
+const LAKE_TILES = 1.3;
 const DIRS: [number, number][] = [
   [0, -1],
   [1, 0],
@@ -36,6 +38,8 @@ interface Stretch {
   far: [number, number];
   /** Channel distance to salt water from either end, in tiles. */
   tide?: [number, number];
+  /** Channel distance to the lake it runs into from either end, in tiles. */
+  fresh?: [number, number];
 }
 export interface RiverNet {
   w: number;
@@ -99,9 +103,9 @@ export function riverNet(
       } else if (water(nx, ny)) {
         // A lake with no sea beside it is not the sea: the river does not flare into it.
         const inland = codes[n] === 'l';
-        // Far enough out to reach the water: a lake's shore is a little inside its tile.
+        // Far enough out to run on into the water and thin away there: a lake's shore is a little inside its tile.
         // Into the sea it runs on across the beach, which lies inside the sea's tile, to the water beyond it.
-        const out = inland ? 0.6 : 0.76;
+        const out = inland ? 0.82 : 0.76;
         const tip: Point = [x + 0.5 + out * dx, y + 0.5 + out * dy];
         if (inland) lakeMouth.add(tip);
         const tips = mouth.get(i) ?? [];
@@ -270,7 +274,6 @@ export function riverNet(
 /** Walk back along joined stretches. A nearby river across a spit of land stays fresh. */
 function markTides(stretches: Map<number, Stretch[]>, mouth: Map<number, Point[]>, lakeMouth: Set<Point>) {
   // Adjacent tiles compute their shared midpoint separately, so key by coordinates.
-  const distance = new Map<string, number>();
   const edges = new Map<string, Stretch[]>();
   for (const list of stretches.values())
     for (const st of list) {
@@ -281,21 +284,30 @@ function markTides(stretches: Map<number, Stretch[]>, mouth: Map<number, Point[]
         edges.set(key, at);
       }
     }
-  const visit = (p: Point, d: number) => {
-    const key = p.join();
-    if (lakeMouth.has(p) || d >= (distance.get(key) ?? TIDAL_TILES)) return;
-    distance.set(key, d);
-    for (const st of edges.get(key) ?? []) {
-      const other = st.from.join() === key ? st.to : st.from;
-      visit(other, d + Math.hypot(other[0] - p[0], other[1] - p[1]));
-    }
+  // A walk from the mouths of one kind up the channels, as far as that water shows.
+  const walk = (lakes: boolean, reach: number) => {
+    const distance = new Map<string, number>();
+    const visit = (p: Point, d: number) => {
+      const key = p.join();
+      // The sea's tint stops at a lake's mouth; a lake's own walk starts there.
+      if ((lakeMouth.has(p) && d > 0) || d >= (distance.get(key) ?? reach)) return;
+      distance.set(key, d);
+      for (const st of edges.get(key) ?? []) {
+        const other = st.from.join() === key ? st.to : st.from;
+        visit(other, d + Math.hypot(other[0] - p[0], other[1] - p[1]));
+      }
+    };
+    for (const tips of mouth.values()) for (const tip of tips) if (lakeMouth.has(tip) === lakes) visit(tip, 0);
+    return distance;
   };
-  for (const tips of mouth.values()) for (const tip of tips) if (!lakeMouth.has(tip)) visit(tip, 0);
+  const [salt, fresh] = [walk(false, TIDAL_TILES), walk(true, LAKE_TILES)];
   for (const list of stretches.values())
     for (const st of list) {
-      const a = distance.get(st.from.join()),
-        b = distance.get(st.to.join());
+      const [from, to] = [st.from.join(), st.to.join()];
+      const [a, b] = [salt.get(from), salt.get(to)];
       if (a !== undefined || b !== undefined) st.tide = [a ?? TIDAL_TILES, b ?? TIDAL_TILES];
+      const [c, d] = [fresh.get(from), fresh.get(to)];
+      if (c !== undefined || d !== undefined) st.fresh = [c ?? LAKE_TILES, d ?? LAKE_TILES];
     }
 }
 
@@ -409,8 +421,11 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
           const driftY = 5 * noise(fx / 0.52, fy / 0.52, 96) + 1.8 * noise(fx / 0.21, fy / 0.21, 97);
           const tide = st.tide ? u * st.tide[0] + t * st.tide[1] : TIDAL_TILES;
           // A lake arm can start at a tidal fork. Lose the tint before its shore.
-          const sea = smooth(TIDAL_TILES, 0, tide) * (lake ? smooth(0.55, 0, t) : 1);
-          const opacity = lake ? smooth(7, 17, Math.hypot(qx - bx, qy - by)) : 1;
+          const salt = smooth(TIDAL_TILES, 0, tide) * (lake ? smooth(0.55, 0, t) : 1);
+          // Toward a lake the river takes the lake's water the same way, and thins away out in it.
+          const still = st.fresh ? smooth(LAKE_TILES, 0, u * st.fresh[0] + t * st.fresh[1]) : 0;
+          const sea = Math.max(salt, still);
+          const opacity = lake ? smooth(3, 15, Math.hypot(qx - bx, qy - by)) : 1;
           const hw = wide * T * (1 + 0.35 * sea * sea);
           stamp(qx + driftX, qy + driftY, hw, s * T, tx, ty, opacity, sea);
           if (outlet && !lake && k === steps && Math.floor(fx) === x && Math.floor(fy) === y)
@@ -481,6 +496,7 @@ export function riverAtlas(n: RiverNet, max: number) {
     uv: number[] = [],
     tones: number[] = [],
     warms: number[] = [],
+    lakes: number[] = [],
     indices: number[] = [];
   // The water's colour at a tile corner: that of the country round it, so it changes gradually along the river.
   const land = latestMap();
@@ -521,6 +537,19 @@ export function riverAtlas(n: RiverNet, max: number) {
     }
     return count ? sum / count : 1;
   };
+  // Whether the water near a tile corner is a lake's (1) or the sea's (0): a river takes the colour of the one it
+  // runs into.
+  const lakeAt = (cx: number, cy: number) => {
+    let [fresh, salt] = [0, 0];
+    for (let ty = cy - 2; ty < cy + 2; ty++)
+      for (let tx = cx - 2; tx < cx + 2; tx++) {
+        if (!land || tx < 0 || ty < 0 || tx >= land.w || ty >= land.h) continue;
+        const c = land.codes[ty * land.w + tx];
+        if (c === 'l') fresh++;
+        else if (c === 'o' || c === 's') salt++;
+      }
+    return fresh + salt ? fresh / (fresh + salt) : 0;
+  };
   let slot = 0;
   for (const tile of [...tiles].sort((a, b) => a - b)) {
     const x = tile % n.w,
@@ -538,6 +567,7 @@ export function riverAtlas(n: RiverNet, max: number) {
       positions.push(x * T + dx, y * T + dy);
       tones.push(...toneAt(x + dx / T, y + dy / T));
       warms.push(warmAt(x + dx / T, y + dy / T));
+      lakes.push(lakeAt(x + dx / T, y + dy / T));
       uv.push((ox + dx + 0.5) / cols, (oy + dy + 0.5) / rows);
     }
     const f = field(n, x, y, size);
@@ -562,7 +592,7 @@ export function riverAtlas(n: RiverNet, max: number) {
         data[k + 3] = Math.round(255 * f.opacity[p]);
       }
   }
-  return { cols, rows, data, positions, uv, tones, warms, indices };
+  return { cols, rows, data, positions, uv, tones, warms, lakes, indices };
 }
 
 const keyOf = (n: RiverNet, x: number, y: number) => `${x}:${y}:${n.near.get(y * n.w + x)}`;

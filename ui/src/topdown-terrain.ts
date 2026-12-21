@@ -235,9 +235,9 @@ export function paintedSrc(codes: string, shades: string, w: number, h: number, 
       near += inside(x + dx, y + dy) ? codes[(y + dy) * w + x + dx] : UNKNOWN;
       shade += inside(x + dx, y + dy) ? shades[(y + dy) * w + x + dx] : '-';
     }
-  // A coast is painted in the colours of its climate: the nine tiles' warmth is part of what its picture is.
+  // A coast or a lake is painted in the colours of its climate: the nine tiles' warmth is part of what its picture is.
   let climate = '';
-  if (/[os]/.test(near) && /[a-i]/.test(near)) {
+  if (/[osl]/.test(near) && /[a-i]/.test(near)) {
     const warmth = warmthCodes(codes, w, h);
     climate = ':';
     for (let dy = -1; dy <= 1; dy++)

@@ -84,21 +84,27 @@ it('keeps a disconnected channel fresh beside a sea outlet', () => {
   expect(min).toBeGreaterThan(0.99);
 });
 
-it('keeps the lake lip fresh even if another branch reaches the sea', () => {
-  const n = riverNet(3, 2, 'aoaaal', [
-    [0, 1, 1, '0100'],
-    [1, 1, 2, '2201'],
+it("takes on the lake's water toward a lake's lip, and none of it upstream", () => {
+  const n = riverNet(4, 1, 'aaal', [
+    [0, 0, 1, '0100'],
+    [1, 0, 1, '0101'],
+    [2, 0, 1, '0101'],
   ]);
   const { data, cols } = riverAtlas(n, 512)!;
-  // The lake is the fourth quad. Check the west shore.
-  let wet = 0;
-  for (let y = 65; y < 129; y++) {
-    const i = 4 * (y * cols + 65);
-    if (data[i] >= 128) continue;
-    wet++;
-    expect(Math.hypot(data[i + 1] - 127.5, data[i + 2] - 127.5) / 127.5).toBeGreaterThan(0.99);
-  }
-  expect(wet).toBeGreaterThan(0);
+  // How near still water the channel is, 0 to 1, at a point of the atlas: the length of its phase vector.
+  const still = (x: number, y: number) => {
+    const i = 4 * (y * cols + x);
+    return data[i] < 128 ? (1 - Math.hypot(data[i + 1] - 127.5, data[i + 2] - 127.5) / 127.5) / 0.75 : -1;
+  };
+  const along = (quadX: number, quadY: number, x: number) => {
+    let most = -1;
+    for (let y = 0; y < 65; y++) most = Math.max(most, still(quadX * 65 + x, quadY * 65 + y));
+    return most;
+  };
+  // Two quads to a row: the first tile is far upstream, the third runs into the lake.
+  expect(along(0, 0, 8)).toBeLessThan(0.02);
+  expect(along(0, 1, 60)).toBeGreaterThan(0.75);
+  expect(along(0, 1, 60)).toBeGreaterThan(along(0, 1, 10));
 });
 
 it('shares bank and current samples on both sides of a river crossing', () => {

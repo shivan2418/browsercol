@@ -1,6 +1,6 @@
 import { BufferImageSource, Geometry } from 'pixi.js';
 import { ShaderSurface } from './map-water';
-import { SAND_GRADE, SEA_GRADE } from './topdown-ground';
+import { LAKE_GRADE, LAKE_PALE, SAND_GRADE, SEA_GRADE } from './topdown-ground';
 import { riverAtlas, type RiverNet } from './topdown-rivers';
 
 const vertex = /* glsl */ `precision highp float;
@@ -8,8 +8,10 @@ in vec2 aPosition;
 in vec2 aUV;
 in vec3 aTone;
 in float aWarm;
+in float aLake;
 out vec3 vTone;
 out float vWarm;
+out float vLake;
 out vec2 vUV;
 out vec2 vMap;
 out vec2 vClock;
@@ -25,6 +27,7 @@ void main() {
   vUV = aUV;
   vTone = aTone;
   vWarm = aWarm;
+  vLake = aLake;
   vAA = max(0.45, 0.65 / length(model[0].xy));
   // Distance increases upstream, so adding time moves a crest downstream.
   vClock = vec2(cos(uTime * 1.45), -sin(uTime * 1.45));
@@ -37,9 +40,13 @@ const vec4 SEA_COLD = ${vec4Of(SEA_GRADE[0])};
 const vec4 SEA_MILD = ${vec4Of(SEA_GRADE[1])};
 const vec4 SAND_COLD = ${vec4Of(SAND_GRADE[0])};
 const vec4 SAND_MILD = ${vec4Of(SAND_GRADE[1])};
+const vec4 LAKE_COLD = ${vec4Of(LAKE_GRADE[0])};
+const vec4 LAKE_MILD = ${vec4Of(LAKE_GRADE[1])};
+const vec4 LAKE_WARM = ${vec4Of(LAKE_GRADE[2])};
 in vec2 vUV;
 in vec3 vTone;
 in float vWarm;
+in float vLake;
 in vec2 vMap;
 in vec2 vClock;
 in float vAA;
@@ -47,9 +54,9 @@ out vec4 finalColor;
 uniform sampler2D uChannel;
 uniform float uStyle;
 // The sea's and the beach's colours by climate, as the ground paints them (SEA_GRADE, SAND_GRADE).
-vec3 graded(vec3 c, float warmth, vec4 cold, vec4 mild) {
+vec3 graded(vec3 c, float warmth, vec4 cold, vec4 mild, vec4 warm) {
   float t = warmth < 0.55 ? max(0.0, (warmth - 0.1) / 0.45) : 1.0 + min(1.0, (warmth - 0.55) / 0.35);
-  vec4 g = t < 1.0 ? mix(cold, mild, t) : mix(mild, vec4(1.0), t - 1.0);
+  vec4 g = t < 1.0 ? mix(cold, mild, t) : mix(mild, warm, t - 1.0);
   float light = dot(c, vec3(0.3, 0.59, 0.11));
   return (light + (c - light) * g.x) * g.yzw;
 }
@@ -144,10 +151,15 @@ void main() {
   float shelf = smoothstep(-6.0, 0.0, d + 2.0*(wide-0.5));
   vec3 clear = mix(vec3(0.13,0.62,0.71), vec3(0.42,0.82,0.75), shelf);
   clear *= 0.79 + 0.25*soft + 0.14*fine + 0.06*wave;
-  clear = graded(clear, vWarm, SEA_COLD, SEA_MILD);
+  clear = graded(clear, vWarm, SEA_COLD, SEA_MILD, vec4(1.0));
+  // A lake's water is its own green, paler along the shore, whatever the climate.
+  float lake = smoothstep(0.35, 0.65, vLake);
+  vec3 still = graded(vec3(0.165,0.596,0.557), vWarm, LAKE_COLD, LAKE_MILD, LAKE_WARM);
+  still = mix(still, still + (1.0 - still) * ${LAKE_PALE.toFixed(2)}, shelf) * (0.93 + 0.1*soft + 0.05*fine);
+  clear = mix(clear, still, lake);
   col = mix(col, clear, 0.48*sea+0.38*tide);
-  float sand = smoothstep(0.45,0.94,sea)*smoothstep(0.5,1.0,f.a);
-  bank = mix(bank,graded(vec3(0.93,0.80,0.52), vWarm, SAND_COLD, SAND_MILD)*(0.8+0.32*fine),sand);
+  float sand = smoothstep(0.45,0.94,sea)*smoothstep(0.5,1.0,f.a)*(1.0-lake);
+  bank = mix(bank,graded(vec3(0.93,0.80,0.52), vWarm, SAND_COLD, SAND_MILD, vec4(1.0))*(0.8+0.32*fine),sand);
   bankA *= 1.0 - smoothstep(0.73,0.99,sea);
   float edge = bankA*(1.0-water)*f.a;
   finalColor = vec4(col*water + bank*edge, water+edge)*f.a;
@@ -168,6 +180,7 @@ export function topCurrent(net: RiverNet, max: number) {
       aUV: { buffer: new Float32Array(atlas.uv), format: 'float32x2' },
       aTone: { buffer: new Float32Array(atlas.tones), format: 'float32x3' },
       aWarm: { buffer: new Float32Array(atlas.warms), format: 'float32' },
+      aLake: { buffer: new Float32Array(atlas.lakes), format: 'float32' },
     },
     indexBuffer: atlas.indices,
   });

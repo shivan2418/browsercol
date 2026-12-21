@@ -178,6 +178,17 @@ export const SAND_GRADE = [
   [0.8, 0.93, 0.92, 0.91],
   [1, 1, 1, 1],
 ];
+/**
+ * A lake's colours by climate. The texture is painted turquoise; a lake is darker than the sea's shallows, steel
+ * blue in the cold and green in the tropics.
+ */
+export const LAKE_GRADE = [
+  [0.6, 0.5, 0.58, 0.78],
+  [0.9, 0.75, 0.62, 0.78],
+  [1, 0.7, 0.72, 0.68],
+];
+/** How much lighter a lake is along its shore. */
+export const LAKE_PALE = 0.2;
 /** A grade for a warmth of 0 to 1: cold up to 0.1, mild at 0.55, tropical from 0.9. */
 const gradeAt = (grades: number[][], warmth: number, out: number[]) => {
   const t = warmth < 0.55 ? Math.max(0, (warmth - 0.1) / 0.45) : 1 + Math.min(1, (warmth - 0.55) / 0.35);
@@ -308,6 +319,7 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
   const usual = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
   for (let n = 0; n < 9; n++) if (warmth[n] < 0) warmth[n] = usual;
   const tropical = warmth.every((v) => v >= 0.9);
+  const lakeGrade = [1, 1, 1, 1];
   const [seaGrade, sandGrade] = [
     [1, 1, 1, 1],
     [1, 1, 1, 1],
@@ -440,12 +452,13 @@ export function groundPixels(name: string, file: (name: string) => Pixels): Uint
         0.12 * noise(wx / 0.55, wy / 0.55, 71) +
         0.05 * noise(wx / 0.2, wy / 0.2, 72);
       const a = smooth(0.4, 0.46, v + 0.04 * noise(wx / 0.06, wy / 0.06, 73));
-      const pale = 0.32 * (1 - smooth(0.46, 0.64, v));
+      const pale = LAKE_PALE * (1 - smooth(0.46, 0.64, v));
       const dark = 1 - 0.16 * smooth(0.62, 1.05, v);
       const damp = 1 - 0.12 * smooth(0.25, 0.42, v) * (1 - a);
       const t = texAt(px, py);
+      gradeAt(LAKE_GRADE, about(warmth, px, py), lakeGrade);
       for (let k = 0; k < 3; k++) {
-        const w = fresh.d[t + k] * dark;
+        const w = graded(fresh.d, t, lakeGrade, k) * dark;
         img[o + k] = img[o + k] * damp * (1 - a) + (w + (255 - w) * pale) * a;
       }
     });
