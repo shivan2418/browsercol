@@ -17,7 +17,7 @@ T, G, TILES = 64, 10, 6
 GROUNDS = ['desert', 'tundra', 'plains', 'prairie', 'savannah', 'grassland', 'marsh', 'swamp', 'arctic']
 WATER = ['ocean', 'highSeas', 'lake']
 # Prairie is the greener and paler of the two yellow grounds, savannah the drier and redder one.
-TINT = {'plains': (.35, (1.05, 1.12, 1.1)), 'swamp': (0, (1.08, 1.08, 1.08)),
+TINT = {'plains': (.35, (1.05, 1.12, 1.1)), 'swamp': (0, (1.0, 1.0, 1.0)),
         'prairie': (.08, (.92, 1.03, 1.12)), 'savannah': (.1, (1.02, .93, .84)),
         # Grassland is the deep, cool green: beside prairie's pale yellow-green it must be told apart at a glance.
         'grassland': (0, (.74, .95, 1.08))}
