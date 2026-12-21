@@ -383,7 +383,15 @@ export const topdownSprites: TileArtLayer = {
     const shore = !!species && waterAt(x, y - 1);
     // A forest tile's core, unless a river runs through where it would stand.
     let cored = false;
-    if (species && CORED.has(kind)) {
+    // Big woods have clearings and thin patches: there a tile has no core, only loose trees, and fewer of them.
+    const open = species
+      ? smooth(
+          -0.55,
+          -0.15,
+          noise((x + 0.5) / 2.5, (y + 0.5) / 2.5, 81) + 0.45 * noise((x + 0.5) / 7, (y + 0.5) / 7, 82),
+        )
+      : 1;
+    if (species && CORED.has(kind) && open > 0.5) {
       cored = true;
       for (let v = CORE[1] - 0.2; v <= CORE[3] && cored; v += 0.1)
         for (let u = CORE[0]; u <= CORE[2]; u += 0.1) if (riverDistance(x + u, y + v) < 0.12) cored = false;
@@ -438,9 +446,9 @@ export const topdownSprites: TileArtLayer = {
       const [sx, sy, wx, wy] = [Math.sign(u), Math.sign(v), Math.abs(u), Math.abs(v)];
       let soft =
         (1 - wx) * (1 - wy) + wx * (1 - wy) * like(sx, 0) + (1 - wx) * wy * like(0, sy) + wx * wy * like(sx, sy);
-      // Big woods have clearings and thin patches.
-      if (species && !CORED.has(kind))
-        soft *= 0.25 + 0.75 * smooth(-0.8, -0.3, noise(fx / 2.5, fy / 2.5, 81) + 0.45 * noise(fx / 7, fy / 7, 82));
+      // In a clearing the loose trees thin out toward its middle.
+      if (species && !cored)
+        soft *= 0.2 + 0.8 * smooth(-0.8, -0.3, noise(fx / 2.5, fy / 2.5, 81) + 0.45 * noise(fx / 7, fy / 7, 82));
       // Trees stay off a river, and off the strip just south of it that their crowns would hide; peaks off its water.
       let clear = riverDistance(fx, fy);
       if (clear < 1 && species)
