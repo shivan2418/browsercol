@@ -8,6 +8,7 @@
 //
 // Which way a river flows, and so how wide it is, comes from the whole map, so the rivers are worked out once for a
 // map (riverNet). A tile's picture is drawn from the stretches of its own tile and the eight round it.
+import { latestMap } from './topdown-terrain';
 import { T } from './projection';
 import { noise, rnd, smooth } from './topdown-noise';
 import { image, pixels } from './topdown-terrain';
@@ -323,6 +324,50 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
   return f;
 }
 
+/**
+ * The colour of a river's deep water by the ground it runs through, in the open and under forest. Never the lakes'
+ * turquoise: a river is dark. Green-black in the jungle, brown-green in swamp and dry country, slate blue on
+ * grass, steel blue in the snow, where it is the darkest thing on the white.
+ */
+const TONES: Record<string, [number[], number[]]> = {
+  a: [
+    [0.3, 0.3, 0.2],
+    [0.26, 0.28, 0.18],
+  ],
+  b: [
+    [0.1, 0.22, 0.36],
+    [0.08, 0.2, 0.3],
+  ],
+  c: [
+    [0.1, 0.27, 0.36],
+    [0.07, 0.23, 0.27],
+  ],
+  d: [
+    [0.11, 0.28, 0.36],
+    [0.08, 0.23, 0.26],
+  ],
+  e: [
+    [0.2, 0.27, 0.17],
+    [0.12, 0.25, 0.13],
+  ],
+  f: [
+    [0.09, 0.27, 0.36],
+    [0.07, 0.22, 0.26],
+  ],
+  g: [
+    [0.14, 0.25, 0.2],
+    [0.12, 0.23, 0.15],
+  ],
+  h: [
+    [0.15, 0.22, 0.13],
+    [0.11, 0.22, 0.12],
+  ],
+  i: [
+    [0.1, 0.21, 0.37],
+    [0.1, 0.21, 0.37],
+  ],
+};
+
 /** Pack just the river tiles and the water they enter. Both quads at a crossing
  * sample the same row of map points, including both ends, at texel centres. */
 export function riverAtlas(n: RiverNet, max: number) {
@@ -336,7 +381,29 @@ export function riverAtlas(n: RiverNet, max: number) {
   const data = new Uint8Array(cols * rows * 4);
   const positions: number[] = [],
     uv: number[] = [],
+    tones: number[] = [],
     indices: number[] = [];
+  // The water's colour at a tile corner: that of the country round it, so it changes gradually along the river.
+  const land = latestMap();
+  const toneAt = (cx: number, cy: number) => {
+    const sum = [0, 0, 0];
+    let count = 0;
+    for (const [tx, ty] of [
+      [cx - 1, cy - 1],
+      [cx, cy - 1],
+      [cx - 1, cy],
+      [cx, cy],
+    ]) {
+      if (!land || tx < 0 || ty < 0 || tx >= land.w || ty >= land.h) continue;
+      const i = ty * land.w + tx;
+      const tone = TONES[land.codes[i]];
+      if (!tone) continue;
+      const t = land.woods[i] === 'f' ? tone[1] : tone[0];
+      for (let k = 0; k < 3; k++) sum[k] += t[k];
+      count++;
+    }
+    return count ? sum.map((v) => v / count) : TONES.c[0];
+  };
   let slot = 0;
   for (const tile of [...tiles].sort((a, b) => a - b)) {
     const x = tile % n.w,
@@ -352,6 +419,7 @@ export function riverAtlas(n: RiverNet, max: number) {
       [0, T],
     ]) {
       positions.push(x * T + dx, y * T + dy);
+      tones.push(...toneAt(x + dx / T, y + dy / T));
       uv.push((ox + dx + 0.5) / cols, (oy + dy + 0.5) / rows);
     }
     const f = field(n, x, y, size);
@@ -374,7 +442,7 @@ export function riverAtlas(n: RiverNet, max: number) {
         data[k + 3] = Math.round(255 * f.opacity[p]);
       }
   }
-  return { cols, rows, data, positions, uv, indices };
+  return { cols, rows, data, positions, uv, tones, indices };
 }
 
 const keyOf = (n: RiverNet, x: number, y: number) => `${x}:${y}:${n.near.get(y * n.w + x)}`;

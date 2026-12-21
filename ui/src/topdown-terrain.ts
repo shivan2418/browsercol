@@ -56,6 +56,7 @@ export function groundCodes(
   typeAt: (x: number, y: number) => { id: string; land: boolean } | null,
 ): string {
   const codes: string[] = Array.from({ length: w * h });
+  const woods: string[] = Array.from({ length: w * h }, () => '-');
   const relief: number[] = [];
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -65,6 +66,7 @@ export function groundCodes(
       else {
         const name = nameOf(type.id);
         const ground = UNDER[name] ?? name;
+        if (name in UNDER) woods[i] = 'f';
         if (!type.land) codes[i] = WATERS[name] ?? 'o';
         else if (GROUNDS.includes(ground as (typeof GROUNDS)[number])) codes[i] = codeOfGround(ground);
         else {
@@ -139,12 +141,14 @@ export function groundCodes(
       kinds[i] = '-';
     }
   }
-  latest = { w, h, codes: codes.join(''), kinds: kinds.join('') };
+  latest = { w, h, codes: codes.join(''), kinds: kinds.join(''), woods: woods.join('') };
   (globalThis as { __tdCodes?: unknown }).__tdCodes = latest;
   return latest.codes;
 }
 
-let latest: { w: number; h: number; codes: string; kinds: string } | null = null;
+let latest: { w: number; h: number; codes: string; kinds: string; woods: string } | null = null;
+/** The map groundCodes was last called for: its codes, its hills and mountains, and 'f' where a forest stands. */
+export const latestMap = () => latest;
 /** 'm' for a mountain tile, 'h' for a hill tile, '' for any other, on the map groundCodes was last called for. */
 export const reliefAt = (x: number, y: number): string => {
   if (!latest || x < 0 || y < 0 || x >= latest.w || y >= latest.h) return '';

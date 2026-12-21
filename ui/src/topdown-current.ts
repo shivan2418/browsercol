@@ -5,6 +5,8 @@ import { riverAtlas, type RiverNet } from './topdown-rivers';
 const vertex = /* glsl */ `precision highp float;
 in vec2 aPosition;
 in vec2 aUV;
+in vec3 aTone;
+out vec3 vTone;
 out vec2 vUV;
 out vec2 vMap;
 out vec2 vClock;
@@ -18,6 +20,7 @@ void main() {
   gl_Position = vec4((uProjectionMatrix * model * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
   vMap = aPosition;
   vUV = aUV;
+  vTone = aTone;
   vAA = max(0.45, 0.65 / length(model[0].xy));
   // Distance increases upstream, so adding time moves a crest downstream.
   vClock = vec2(cos(uTime * 1.45), -sin(uTime * 1.45));
@@ -25,6 +28,7 @@ void main() {
 
 const fragment = /* glsl */ `precision highp float;
 in vec2 vUV;
+in vec3 vTone;
 in vec2 vMap;
 in vec2 vClock;
 in float vAA;
@@ -53,14 +57,14 @@ void main() {
   float wave = dot(phase, vClock);
   float d; vec3 col; vec3 bank; float bankA;
   if (uStyle < 0.5) {
-    // 0, as it was: the lakes' water, pale shallows, damp ground beside it.
-    d = d0 + 1.5*(soft - 0.5) + 0.7*(fine - 0.5);
-    float depth = smoothstep(-0.2, -2.8, d);
-    col = mix(vec3(0.33,0.63,0.61), vec3(0.12,0.45,0.49), depth) * (0.94 + 0.12*soft);
-    col += 0.045*sin(2.4*d + 5.0*soft)*smoothstep(-0.2, 0.9, wave + 1.2*(fine - 0.5))*depth;
-    col += 0.16*smoothstep(1.15, 1.6, wave + 0.9*(soft - 0.5) + 0.9*fine)*depth;
-    bank = vec3(0.13,0.11,0.06);
-    bankA = 0.3*(1.0 - smoothstep(0.0, 3.2 + vAA, d));
+    // The look: dark water in the colour of its country (vTone), low between earth banks.
+    d = d0 + 1.3*(soft - 0.5) + 0.5*(fine - 0.5);
+    float depth = smoothstep(0.0, -2.2, d);
+    col = mix(vTone*1.45 + 0.04, vTone, depth) * (0.9 + 0.2*soft);
+    col += 0.06*sin(2.6*d + 5.0*soft)*smoothstep(0.0, 0.9, wave + 1.2*(fine - 0.5))*depth;
+    col += 0.2*smoothstep(1.25, 1.6, wave + 0.9*(soft - 0.5) + 0.9*fine)*depth;
+    bank = mix(vec3(0.32,0.25,0.14), vec3(0.14,0.11,0.06), 1.0 - smoothstep(0.0, 1.6, d)) * (0.85 + 0.3*fine);
+    bankA = 0.6*(1.0 - smoothstep(0.8, 3.0, d + 1.4*(wide - 0.5)));
   } else if (uStyle < 1.5) {
     // A: sand banks. The coast in small: a strip of pale sand and gravel, clear water, a line of foam at the edge.
     d = d0 + 1.8*(soft - 0.5) + 0.8*(fine - 0.5);
@@ -118,6 +122,7 @@ export function topCurrent(net: RiverNet, max: number) {
     attributes: {
       aPosition: { buffer: new Float32Array(atlas.positions), format: 'float32x2' },
       aUV: { buffer: new Float32Array(atlas.uv), format: 'float32x2' },
+      aTone: { buffer: new Float32Array(atlas.tones), format: 'float32x3' },
     },
     indexBuffer: atlas.indices,
   });
