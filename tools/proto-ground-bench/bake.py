@@ -260,10 +260,14 @@ def ridges(job):
         (ow, oh), (mw, mh) = ((tiles * 128 + 24, 160), (tiles * 128 - 6, 122)) if along else ((152, tiles * 128 + 24), (118, tiles * 128 - 6))
         x0, y0 = (n % cols) * cw, (n // cols) * ch
         on = m[y0:y0 + ch, x0:x0 + cw] > 28
-        xs, ys = np.nonzero(on.sum(0) > .1 * on.sum(0).max())[0], np.nonzero(on.sum(1) > .1 * on.sum(1).max())[0]
+        # A ridge that runs down is measured across where it is solid, not at its widest summit or its soft fringe:
+        # it is the body of the ridge that has to fill the tile's width.
+        xs, ys = np.nonzero(on.sum(0) > (.1 if along else .55) * on.sum(0).max())[0], np.nonzero(on.sum(1) > .1 * on.sum(1).max())[0]
         s = min(mw / (xs[-1] - xs[0]), mh / (ys[-1] - ys[0]))
-        # A ridge lower than its tile is drawn taller, by half at the most, so that it fills the tile's height.
+        # A ridge lower than its tile is drawn taller, and one narrower than its tile wider, by half at the most, so
+        # that it fills the tile across its length.
         t = min(mh / (ys[-1] - ys[0]), 1.5 * s)
+        s = min(mw / (xs[-1] - xs[0]), 1.5 * t)
         # The part of the sheet that lands on the picture.
         left, top = x0 + (xs[0] + xs[-1]) / 2 - ow / 2 / s, y0 + ys[-1] - (oh - 8) / t
         box = (left, top, left + ow / s, top + oh / t)
