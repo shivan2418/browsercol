@@ -18,7 +18,9 @@ GROUNDS = ['desert', 'tundra', 'plains', 'prairie', 'savannah', 'grassland', 'ma
 WATER = ['ocean', 'highSeas', 'lake']
 # Prairie is the greener and paler of the two yellow grounds, savannah the drier and redder one.
 TINT = {'plains': (.35, (1.05, 1.12, 1.1)), 'swamp': (0, (1.08, 1.08, 1.08)),
-        'prairie': (.08, (.92, 1.03, 1.12)), 'savannah': (.1, (1.02, .93, .84))}
+        'prairie': (.08, (.92, 1.03, 1.12)), 'savannah': (.1, (1.02, .93, .84)),
+        # Grassland is the deep, cool green: beside prairie's pale yellow-green it must be told apart at a glance.
+        'grassland': (0, (.74, .95, 1.08))}
 
 
 def tint(name, a):
@@ -115,7 +117,11 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 
     h, w = p.shape[:2]
     flat = np.concatenate([p[int(h * f):int(h * f) + h // 16].reshape(-1, 3) for f in (.3, .6, .9)]).mean(0)
     own = (np.asarray(Image.open(OUT / f'tex-{ground}.webp').convert('RGB'), np.float32) / 255).mean((0, 1))
-    p = np.clip(p * own / flat, 0, 1)
+    # The sheet's ground is brought to the game's ground colour. Grey rock and snow are not: only what is as
+    # coloured as grass takes the change in full, so a mountain keeps its own rock colour.
+    sat = (p.max(2) - p.min(2)) / np.maximum(p.max(2), 1e-3)
+    grassy = np.clip((sat - .12) / .25, 0, 1)[..., None] if cutout else 1
+    p = np.clip(p * (1 + grassy * (own / flat - 1)), 0, 1)
     cw, ch = w // cols, h // rows
     # Where each hill is: the middle of what is darker or lighter than the flat ground in its cell.
     grey = p.mean(2)
