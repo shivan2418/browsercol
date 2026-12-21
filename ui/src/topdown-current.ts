@@ -35,17 +35,21 @@ void main() {
   float d = (255.0*f.r - 128.0)/16.0;
   if (d > 5.0) discard;
   float water = 1.0 - smoothstep(-vAA, vAA, d);
-  float bank = 0.48 * (1.0 - smoothstep(0.2, 2.0 + vAA, d));
-  float shelf = smoothstep(-2.1, -0.25, d);
-  float light = sin(dot(vMap, vec2(0.39,0.23))) * sin(dot(vMap, vec2(-0.13,0.51)));
+  // The water is painted like the ground and the lakes: a muted blue-green, lighter toward the banks, mottled as
+  // by a brush. No outline: the ground beside it is only a little darker, as wet soil.
+  float slow = sin(dot(vMap, vec2(0.21,0.13))) * sin(dot(vMap, vec2(-0.09,0.27)));
+  float fine = sin(dot(vMap, vec2(0.83,0.47)) + 2.0*slow) * sin(dot(vMap, vec2(-0.52,0.71)) - 1.3*slow);
+  float depth = smoothstep(0.2, -2.6, d);
+  vec3 col = mix(vec3(0.34,0.56,0.56), vec3(0.20,0.44,0.50), depth);
+  col += 0.03*slow + 0.02*fine;
+  // What moves: faint glints that drift downstream, unevenly spaced and broken up, never a row of bright bands.
   vec2 phase = f.gb * 2.0 - 1.0;
   float wave = dot(phase, vClock);
-  float crest = smoothstep(0.64, 1.1, wave + 0.45*light + 0.05*d);
-  vec3 col = mix(vec3(0.12,0.34,0.43), vec3(0.44,0.63,0.61), shelf*(0.76+0.24*light));
-  col += 0.055*light + 0.036*wave + crest*0.15;
-  col = mix(col, vec3(0.28,0.58,0.64), 1.0-f.a);
-  float edge = bank*(1.0-water)*f.a;
-  finalColor = vec4(col*water + vec3(0.09,0.07,0.05)*edge, water+edge)*f.a;
+  float glint = smoothstep(1.0, 1.7, wave + 0.95*slow + 0.5*fine) * depth;
+  col += 0.075*glint + 0.012*wave;
+  col = mix(col, vec3(0.26,0.60,0.66), 1.0-f.a);
+  float edge = 0.2 * (1.0 - smoothstep(0.0, 2.6 + vAA, d)) * (1.0-water) * f.a;
+  finalColor = vec4(col*water + vec3(0.16,0.14,0.08)*edge, water+edge)*f.a;
 }`;
 
 export function topCurrent(net: RiverNet, max: number) {
