@@ -59,6 +59,10 @@ void main() {
   float d0 = (255.0*f.r - 128.0)/16.0;
   if (d0 > 7.5) discard;
   vec2 phase = f.gb * 2.0 - 1.0;
+  // The vector's length is how near the sea the river is: 0 inland, 1 where it meets the water.
+  float plen = max(length(phase), 0.001);
+  float sea = clamp((1.0 - plen) / 0.75, 0.0, 1.0);
+  phase /= plen;
   float wave = dot(phase, vClock);
   float d; vec3 col; vec3 bank; float bankA;
   if (uStyle < 0.5) {
@@ -117,11 +121,13 @@ void main() {
   }
   float water = 1.0 - smoothstep(-vAA, vAA, d);
   // Islands of sand out in the middle, where an arm has grown wide before the sea.
-  float island = smoothstep(0.56, 0.74, vnoise(vMap / 10.0 + 40.0)) * smoothstep(-6.6, -7.6, d) * smoothstep(0.75, 0.98, f.a);
+  float island = smoothstep(0.56, 0.74, vnoise(vMap / 10.0 + 40.0)) * smoothstep(-6.6, -7.6, d) * smoothstep(0.75, 0.98, f.a) * (1.0 - smoothstep(0.75, 0.95, sea));
   col = mix(col, vec3(0.66,0.58,0.40) * (0.85 + 0.3*fine), 0.8*island);
   // Into a lake or the sea the river takes that water's colour as it fades.
-  // Out at sea the river thins into the shallows' colour.
-  col = mix(col, vec3(0.13,0.40,0.44), smoothstep(0.9, 0.2, f.a));
+  // Toward the sea the river grows lighter, little by little, to the colour of the shallows it runs into; there
+  // it fans out and thins away.
+  col = mix(col, vec3(0.22,0.63,0.68) * (0.95 + 0.1*soft), smoothstep(0.0, 1.0, sea) * 0.92);
+  bankA *= 1.0 - 0.8*sea;
   float edge = bankA*(1.0-water)*f.a;
   finalColor = vec4(col*water + bank*edge, water+edge)*f.a;
 }`;

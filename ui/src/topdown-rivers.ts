@@ -264,6 +264,8 @@ interface Field {
   /** Half the channel's width, in pixels. */
   width: Float32Array;
   opacity: Float32Array;
+  /** How near the sea the river is here, 0 to 1: it grows lighter toward its mouth, and is the sea's colour there. */
+  sea: Float32Array;
 }
 
 /** The rivers over one tile, pixel by pixel. */
@@ -274,9 +276,19 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
     across: new Float32Array(size * size),
     width: new Float32Array(size * size),
     opacity: new Float32Array(size * size),
+    sea: new Float32Array(size * size),
   };
   const [ox, oy] = [x * T, y * T];
-  const stamp = (px: number, py: number, hw: number, s: number, tx: number, ty: number, opacity: number) => {
+  const stamp = (
+    px: number,
+    py: number,
+    hw: number,
+    s: number,
+    tx: number,
+    ty: number,
+    opacity: number,
+    sea: number,
+  ) => {
     const r = hw + (size === T ? REACH : 8);
     const [xa, xb] = [Math.max(0, Math.floor(px - r - ox)), Math.min(size - 1, Math.ceil(px + r - ox))];
     const [ya, yb] = [Math.max(0, Math.floor(py - r - oy)), Math.min(size - 1, Math.ceil(py + r - oy))];
@@ -290,12 +302,24 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
         f.along[i] = s;
         f.width[i] = hw;
         f.opacity[i] = opacity;
+        f.sea[i] = sea;
         // Inside the water the strip is squeezed to the channel's width.
         f.across[i] = Math.sign(dx * ty - dy * tx) * (d < hw ? d / hw : 1 + (d - hw) / (T * 0.075));
       }
   };
-  for (let dy = -1; dy <= 1; dy++)
-    for (let dx = -1; dx <= 1; dx++) {
+  // Where rivers near this tile run into the sea, in pixels.
+  const ends: Point[] = [];
+  for (const [tile, at] of n.mouths)
+    if (!n.lakeMouths.has(tile) && Math.abs(at[0] - x - 0.5) < 4 && Math.abs(at[1] - y - 0.5) < 4)
+      ends.push([at[0] * T, at[1] * T]);
+  const seaward = (qx: number, qy: number) => {
+    let near = 1e9;
+    for (const e of ends) near = Math.min(near, Math.hypot(qx - e[0], qy - e[1]));
+    return 1 - smooth(0.15 * T, 1.7 * T, near);
+  };
+  // Two tiles out, not one: the fan of a mouth reaches past the sea tile it enters.
+  for (let dy = -2; dy <= 2; dy++)
+    for (let dx = -2; dx <= 2; dx++) {
       if (x + dx < 0 || y + dy < 0 || x + dx >= n.w || y + dy >= n.h) continue;
       const tile = (y + dy) * n.w + x + dx;
       for (const st of n.stretches.get(tile) ?? []) {
@@ -319,23 +343,24 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
           // Fade each arm along its own centreline. Two mouths can share a sea tile. Into the sea it thins to half
           // and runs on as a stain (below).
           const near = Math.hypot(qx - bx, qy - by);
-          const opacity = !outlet ? 1 : lake ? smooth(7, 17, near) : 0.62 + 0.38 * smooth(1, 9, near);
-          stamp(qx + driftX, qy + driftY, wide * T, s * T, tx, ty, opacity);
+          const opacity = outlet && lake ? smooth(7, 17, near) : 1;
+          stamp(qx + driftX, qy + driftY, wide * T, s * T, tx, ty, opacity, lake ? 0 : seaward(qx, qy));
           // Out at sea the river's water fans out and thins away: a stain in the shallows, wider and fainter
           // the farther out, inside the sea's own tile.
           if (outlet && !lake && k === steps) {
             const tl = Math.hypot(tx, ty) || 1;
-            const FAN = 14;
+            const FAN = 30;
             for (let j = 1; j <= FAN; j++) {
               const far = j / FAN;
               stamp(
-                qx + driftX + (tx / tl) * far * 0.25 * T,
-                qy + driftY + (ty / tl) * far * 0.25 * T,
-                wide * T + (0.22 * T - wide * T) * far,
-                (s - far * 0.25) * T,
+                qx + driftX + (tx / tl) * far * 0.85 * T,
+                qy + driftY + (ty / tl) * far * 0.85 * T,
+                wide * T + (0.5 * T - wide * T) * far ** 0.8,
+                (s - far * 0.85) * T,
                 tx,
                 ty,
-                0.62 * (1 - far) ** 1.2,
+                0.9 * (1 - far) ** 1.2,
+                1,
               );
             }
           }
@@ -393,7 +418,19 @@ const TONES: Record<string, [number[], number[]]> = {
  * sample the same row of map points, including both ends, at texel centres. */
 export function riverAtlas(n: RiverNet, max: number) {
   const tiles = new Set(n.stretches.keys());
-  for (const [x, y] of n.mouths.values()) tiles.add(Math.floor(y) * n.w + Math.floor(x));
+  // The water a river enters, and for the sea the water round that: its fan spreads over them.
+  const map = latestMap();
+  for (const [tile, [x, y]] of n.mouths) {
+    const [mx, my] = [Math.floor(x), Math.floor(y)];
+    tiles.add(my * n.w + mx);
+    if (n.lakeMouths.has(tile) || !map) continue;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const [ax, ay] = [mx + dx, my + dy];
+        if (ax >= 0 && ay >= 0 && ax < n.w && ay < n.h && 'os'.includes(map.codes[ay * n.w + ax]))
+          tiles.add(ay * n.w + ax);
+      }
+  }
   const size = T + 1;
   const span = Math.ceil(Math.sqrt(tiles.size));
   const cols = span * size;
@@ -458,8 +495,10 @@ export function riverAtlas(n: RiverNet, max: number) {
         data[k] = Math.max(0, Math.min(255, Math.round(128 + 16 * d)));
         // Store a unit vector so bilinear filtering works across a phase wrap.
         const phase = (f.along[p] * 2 * Math.PI) / 28;
-        data[k + 1] = Math.round(127.5 + 127.5 * Math.cos(phase));
-        data[k + 2] = Math.round(127.5 + 127.5 * Math.sin(phase));
+        // The vector's length holds how near the sea it is: 1 inland, a quarter at the mouth.
+        const len = 1 - 0.75 * f.sea[p];
+        data[k + 1] = Math.round(127.5 + 127.5 * len * Math.cos(phase));
+        data[k + 2] = Math.round(127.5 + 127.5 * len * Math.sin(phase));
         data[k + 3] = Math.round(255 * f.opacity[p]);
       }
   }
