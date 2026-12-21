@@ -384,7 +384,12 @@ export const topdownSprites: TileArtLayer = {
     // A forest tile's core, unless a river runs through where it would stand.
     let cored = false;
     // Big woods have clearings and thin patches: there a tile has no core, only loose trees, and fewer of them.
-    const open = species
+    // Only well inside a wood, with its own kind on every side: at a wood's edge and in a small wood a thin tile
+    // looks like no forest at all.
+    let inside = !!species;
+    for (let dy = -1; dy <= 1 && inside; dy++)
+      for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && !like(dx, dy)) inside = false;
+    const open = inside
       ? smooth(
           -0.55,
           -0.15,
@@ -447,7 +452,7 @@ export const topdownSprites: TileArtLayer = {
       let soft =
         (1 - wx) * (1 - wy) + wx * (1 - wy) * like(sx, 0) + (1 - wx) * wy * like(0, sy) + wx * wy * like(sx, sy);
       // In a clearing the loose trees thin out toward its middle, but still stand on every tile: it is a wood.
-      if (species && !cored)
+      if (inside && !cored)
         soft *= 0.35 + 0.65 * smooth(-0.8, -0.3, noise(fx / 2.5, fy / 2.5, 81) + 0.45 * noise(fx / 7, fy / 7, 82));
       // Trees stay off a river, and off the strip just south of it that their crowns would hide; peaks off its water.
       let clear = riverDistance(fx, fy);
