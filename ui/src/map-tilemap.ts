@@ -332,26 +332,11 @@ const PAD = 2;
  */
 const TILE_PAD = 4;
 
-const seen = new WeakMap<object, boolean>();
-let probe: CanvasRenderingContext2D | null = null;
-/** Whether a picture has a see-through corner: an overlay on the ground, not the ground itself. Looked at once. */
-function seeThrough(pic: Picture): boolean {
-  const known = seen.get(pic);
-  if (known !== undefined) return known;
-  probe ??= Object.assign(document.createElement('canvas'), { width: 2, height: 2 }).getContext('2d', {
-    willReadFrequently: true,
-  })!;
-  probe.clearRect(0, 0, 2, 2);
-  const [w, h] = [pic.width, pic.height];
-  probe.drawImage(pic, 0, 0, 1, 1, 0, 0, 1, 1);
-  probe.drawImage(pic, w - 1, 0, 1, 1, 1, 0, 1, 1);
-  probe.drawImage(pic, 0, h - 1, 1, 1, 0, 1, 1, 1);
-  probe.drawImage(pic, w - 1, h - 1, 1, 1, 1, 1, 1, 1);
-  const d = probe.getImageData(0, 0, 2, 2).data;
-  const through = d[3] < 255 || d[7] < 255 || d[11] < 255 || d[15] < 255;
-  seen.set(pic, through);
-  return through;
-}
+/**
+ * Whether a picture is an overlay on the ground (a river) and not the ground itself: its maker says so on the canvas
+ * (`data-over`). Reading a pixel back to find out cost a hitch for every new tile while the map was dragged.
+ */
+const seeThrough = (pic: Picture): boolean => pic instanceof HTMLCanvasElement && pic.dataset.over === '1';
 
 /** A picture's place in the atlas, and how many chunks draw it. */
 export interface Entry {

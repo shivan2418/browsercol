@@ -326,6 +326,8 @@ export async function drawRiver(name: string): Promise<HTMLCanvasElement> {
   const [xs, ys] = name.slice(RIVER.length).split(':');
   const [x, y] = [Number(xs), Number(ys)];
   const canvas = Object.assign(document.createElement('canvas'), { width: T, height: T });
+  // An overlay on the ground: the map's atlas lets it reach a pixel farther than the ground where tiles overlap.
+  canvas.dataset.over = '1';
   const n = net;
   if (!n) return canvas;
   if (!strip) {

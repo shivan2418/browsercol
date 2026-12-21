@@ -187,6 +187,34 @@ if (arg('wheel', '')) {
   }
   await new Promise((ok) => setTimeout(ok, 2500));
 }
+// --pan: drag the map a long way and say how long the frames took.
+if (process.argv.includes('--pan')) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __frames: number[] };
+    w.__frames = [];
+    let last = performance.now();
+    const tick = (now: number) => {
+      w.__frames.push(now - last);
+      last = now;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  for (let leg = 0; leg < 12; leg++) {
+    await page.mouse.move(800, 500);
+    await page.mouse.down();
+    for (let i = 1; i <= 30; i++) await page.mouse.move(800 - i * 20, 500 - i * 12);
+    await page.mouse.up();
+  }
+  const frames = await page.evaluate(() => (window as unknown as { __frames: number[] }).__frames);
+  const sorted = [...frames].sort((a, b) => a - b);
+  const total = frames.reduce((a, b) => a + b, 0);
+  console.log(
+    `pan: ${frames.length} frames in ${(total / 1000).toFixed(1)} s, median ${sorted[frames.length >> 1].toFixed(1)} ms, ` +
+      `95% ${sorted[Math.floor(frames.length * 0.95)].toFixed(1)} ms, worst ${sorted[frames.length - 1].toFixed(1)} ms, ` +
+      `over 50 ms: ${frames.filter((f) => f > 50).length}`,
+  );
+}
 const file = path.join(dist, '../.cache', arg('out', 'topdown-time.png'));
 fs.writeFileSync(file, await page.screenshot());
 console.log(file);
