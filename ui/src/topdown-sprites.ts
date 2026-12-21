@@ -10,7 +10,7 @@ import { currentView, T, type Direction } from './projection';
 import { noise, rnd, smooth } from './topdown-noise';
 import { riverDistance } from './topdown-rivers';
 import { registerTileArt, type Placed, type TileArtLayer } from './tile-art';
-import { GROUNDS, SAMPLE, artNames, codeAt, image, nameOf, paintedGround, reliefAt, waterAt } from './topdown-terrain';
+import { GROUNDS, SAMPLE, artNames, codeAt, image, nameOf, paintedGround, waterAt } from './topdown-terrain';
 
 /** The trees of each forest, by the start of their files' names; a name given twice is picked twice as often. */
 const SPECIES: Record<string, string[]> = {
@@ -243,34 +243,47 @@ function core(kind: string, list: string[], variant: number, flip: boolean): HTM
  * is the west or south tile of, 'covered' for the ridge's other tile, or null for a mountain of its own.
  */
 const RANGES = typeof location === 'undefined' || new URLSearchParams(location.search).get('tdranges') !== 'off';
+/** Each mountain tile's part in a ridge, for the map the codes were last made for: worked out once for the whole map. */
+let pairing: { of: unknown; part: Map<number, 'h' | 'v' | 'covered'> } | null = null;
 function ridge(
   x: number,
   y: number,
-  code: string,
+  _code: string,
   ground: string,
 ): { name: string; along: boolean } | 'covered' | null {
   if (!RANGES) return null;
-  const m = (ax: number, ay: number) => reliefAt(ax, ay) === 'm' && codeAt(ax, ay) === code;
-  const pick = (stem: string, salt: number) => {
-    const list = files([`${stem}${ground}`]);
-    return list.length ? list[Math.floor(rnd(x, y, salt) * list.length)] : null;
-  };
-  if (m(x - 1, y) || m(x + 1, y)) {
-    let start = x;
-    while (m(start - 1, y)) start--;
-    if ((x - start) % 2 === 1) return files([`rangeh2${ground}`]).length ? 'covered' : null;
-    const name = m(x + 1, y) ? pick('rangeh2', 57) : null;
-    return name ? { name, along: true } : null;
+  const map = (globalThis as { __tdCodes?: { w: number; h: number; codes: string; kinds: string } }).__tdCodes;
+  if (!map) return null;
+  if (pairing?.of !== map) {
+    // Tile by tile from the north-west, a mountain not yet in a ridge joins the one to its east or the one to its
+    // south, on the same ground. Which it tries first goes by the stretch of country, so that the ridges of one
+    // massif run mostly one way, and those of the next the other.
+    const part = new Map<number, 'h' | 'v' | 'covered'>();
+    const { w, h, codes, kinds } = map;
+    const has = (stem: string, code: string) => files([`${stem}${GROUNDS[code.charCodeAt(0) - 97]}`]).length > 0;
+    for (let i = 0; i < w * h; i++) {
+      if (kinds[i] !== 'm' || part.has(i)) continue;
+      const [tx, ty] = [i % w, Math.floor(i / w)];
+      const free = (j: number) => kinds[j] === 'm' && codes[j] === codes[i] && !part.has(j);
+      const east = tx + 1 < w && free(i + 1) && has('rangeh2', codes[i]);
+      const south = ty + 1 < h && free(i + w) && has('rangev2', codes[i]);
+      const across = rnd(Math.floor(tx / 4), Math.floor(ty / 4), 59) < 0.5;
+      if (east && (across || !south)) {
+        part.set(i, 'h');
+        part.set(i + 1, 'covered');
+      } else if (south) {
+        // The south tile draws the ridge, so that what stands in front of it is drawn after it.
+        part.set(i, 'covered');
+        part.set(i + w, 'v');
+      }
+    }
+    pairing = { of: map, part };
   }
-  // A column: mountain tiles above each other with no mountain to either side of them.
-  const lone = (ay: number) => m(x, ay) && !m(x - 1, ay) && !m(x + 1, ay);
-  let start = y;
-  while (lone(start - 1)) start--;
-  if ((y - start) % 2 === 1) {
-    const name = pick('rangev2', 58);
-    return name ? { name, along: false } : null;
-  }
-  return lone(y + 1) && files([`rangev2${ground}`]).length ? 'covered' : null;
+  const mine = pairing.part.get(y * map.w + x);
+  if (!mine) return null;
+  if (mine === 'covered') return 'covered';
+  const list = files([`${mine === 'h' ? 'rangeh2' : 'rangev2'}${ground}`]);
+  return { name: list[Math.floor(rnd(x, y, mine === 'h' ? 57 : 58) * list.length)], along: mine === 'h' };
 }
 
 export const topdownSprites: TileArtLayer = {
