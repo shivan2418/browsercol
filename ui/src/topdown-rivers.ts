@@ -97,7 +97,7 @@ export function riverNet(
         const inland = codes[n] === 'l';
         if (inland) lakeMouth.add(i);
         // Far enough out to reach the water: a lake's shore is a little inside its tile.
-        const out = inland ? 0.72 : 0.66;
+        const out = inland ? 0.72 : 0.92;
         mouth.set(i, [x + 0.5 + out * dx, y + 0.5 + out * dy]);
         pos.set(i, [x + 0.5 + 0.1 * dx, y + 0.5 + 0.1 * dy]);
       } else if (codes[n] === '?' && !loose.has(i)) loose.set(i, [x + 0.5 + 0.5 * dx, y + 0.5 + 0.5 * dy]);
@@ -169,12 +169,26 @@ export function riverNet(
         widths: [ha, (ha + hd) / 2, hd],
         far: [sa, (sa + far.get(down)!) / 2],
       });
-      if (!ups.length) list.push({ from: here, via: mid(here, end), to: end, widths: [ha, ha, hend], far: [sa, send] });
+      list.push({ from: here, via: mid(here, end), to: end, widths: [ha, ha, hend], far: [sa, send] });
+      // A control point need not lie on the curve. End each tributary at the actual fork.
+      for (const n of ups) {
+        const from = mid(here, pos.get(n)!);
+        const hn = (ha + half(n)) / 2;
+        list.push({
+          from,
+          via: mid(from, here),
+          to: here,
+          widths: [hn, (hn + ha) / 2, ha],
+          far: [(sa + far.get(n)!) / 2, sa],
+        });
+      }
+      stretches.set(a, list);
+      continue;
     }
     if (ups.length === 0 && loose.has(a) && down != null) {
       // The river comes in over the side of a tile not yet explored.
       list.push({ from: loose.get(a)!, via: here, to: end, widths: [ha, ha, hend], far: [sa + 0.5, send] });
-    } else if (ups.length === 0 && !(mouth.has(a) && down != null)) {
+    } else if (ups.length === 0) {
       // Grow from a point, with a slight bend.
       const m = mid(here, end);
       const k = (0.1 + 0.1 * rnd(x, y, 25)) * (rnd(x, y, 26) < 0.5 ? -1 : 1);
@@ -241,6 +255,7 @@ interface Field {
   across: Float32Array;
   /** Half the channel's width, in pixels. */
   width: Float32Array;
+  opacity: Float32Array;
 }
 
 /** The rivers over one tile, pixel by pixel. */
@@ -250,9 +265,10 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
     along: new Float32Array(size * size),
     across: new Float32Array(size * size),
     width: new Float32Array(size * size),
+    opacity: new Float32Array(size * size),
   };
   const [ox, oy] = [x * T, y * T];
-  const stamp = (px: number, py: number, hw: number, s: number, tx: number, ty: number) => {
+  const stamp = (px: number, py: number, hw: number, s: number, tx: number, ty: number, opacity: number) => {
     const r = hw + (size === T ? REACH : 8);
     const [xa, xb] = [Math.max(0, Math.floor(px - r - ox)), Math.min(size - 1, Math.ceil(px + r - ox))];
     const [ya, yb] = [Math.max(0, Math.floor(py - r - oy)), Math.min(size - 1, Math.ceil(py + r - oy))];
@@ -265,6 +281,7 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
         f.dist[i] = d - hw;
         f.along[i] = s;
         f.width[i] = hw;
+        f.opacity[i] = opacity;
         // Inside the water the strip is squeezed to the channel's width.
         f.across[i] = Math.sign(dx * ty - dy * tx) * (d < hw ? d / hw : 1 + (d - hw) / (T * 0.075));
       }
@@ -272,7 +289,10 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
       if (x + dx < 0 || y + dy < 0 || x + dx >= n.w || y + dy >= n.h) continue;
-      for (const st of n.stretches.get((y + dy) * n.w + x + dx) ?? []) {
+      const tile = (y + dy) * n.w + x + dx;
+      for (const st of n.stretches.get(tile) ?? []) {
+        const outlet = st.to === n.mouths.get(tile);
+        const lake = n.lakeMouths.has(tile);
         const [ax, ay, cx, cy, bx, by] = [...st.from, ...st.via, ...st.to].map((v) => v * T);
         const steps =
           Math.ceil((Math.hypot(cx - ax, cy - ay) + Math.hypot(bx - cx, by - cy)) / (size === T ? 2 : 0.8)) + 1;
@@ -287,7 +307,9 @@ function field(n: RiverNet, x: number, y: number, size = T): Field {
           const [fx, fy] = [qx / T, qy / T];
           const driftX = 5 * noise(fx / 0.52, fy / 0.52, 94) + 1.8 * noise(fx / 0.21, fy / 0.21, 95);
           const driftY = 5 * noise(fx / 0.52, fy / 0.52, 96) + 1.8 * noise(fx / 0.21, fy / 0.21, 97);
-          stamp(qx + driftX, qy + driftY, wide * T, s * T, tx, ty);
+          // Fade each arm along its own centreline. Two mouths can share a sea tile.
+          const opacity = outlet ? smooth(lake ? 7 : 2, lake ? 17 : 24, Math.hypot(qx - bx, qy - by)) : 1;
+          stamp(qx + driftX, qy + driftY, wide * T, s * T, tx, ty, opacity);
         }
       }
     }
@@ -325,13 +347,6 @@ export function riverAtlas(n: RiverNet, max: number) {
       positions.push(x * T + dx, y * T + dy);
       uv.push((ox + dx + 0.5) / cols, (oy + dy + 0.5) / rows);
     }
-    const mouths: [number, number, boolean][] = [];
-    for (let j = -1; j <= 1; j++)
-      for (let i = -1; i <= 1; i++) {
-        const k = tile + j * n.w + i;
-        const m = n.mouths.get(k);
-        if (m) mouths.push([m[0] * T, m[1] * T, n.lakeMouths.has(k)]);
-      }
     const f = field(n, x, y, size);
     for (let j = 0; j < size; j++)
       for (let i = 0; i < size; i++) {
@@ -349,10 +364,7 @@ export function riverAtlas(n: RiverNet, max: number) {
         const phase = (f.along[p] * 2 * Math.PI) / 28;
         data[k + 1] = Math.round(127.5 + 127.5 * Math.cos(phase));
         data[k + 2] = Math.round(127.5 + 127.5 * Math.sin(phase));
-        let opacity = 1;
-        for (const [mx, my, lake] of mouths)
-          opacity = Math.min(opacity, smooth(lake ? 7 : 4, lake ? 16 : 19, Math.hypot(wx - mx, wy - my)));
-        data[k + 3] = Math.round(255 * opacity);
+        data[k + 3] = Math.round(255 * f.opacity[p]);
       }
   }
   return { cols, rows, data, positions, uv, indices };

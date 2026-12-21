@@ -382,19 +382,20 @@ interface TextStyle {
  * being lifted off ground just explored, the animated water and rivers under the scene (5), the other units (6), and
  * the scene over the units (7). A move that changes only units draws 6 and 2 again, and leaves the rest of the scene.
  */
-type Layer = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+type Layer = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 /**
  * The order the layers are stacked in, bottom first: the animated base tiles (5) under all, as MapViewer paints them
  * first, then the scene with the units between its two parts, and the unit cursor (4) between the overlay and the
  * units that move or blink.
  */
-const STACK: readonly Layer[] = [5, 0, 6, 7, 1, 4, 2, 3];
+// Painted ground (8) needs the full static atlas, below the Top-down river mesh.
+const STACK: readonly Layer[] = [5, 8, 0, 6, 7, 1, 4, 2, 3];
 
 /** The animated base: the water and rivers, which MapViewer paints first. */
 const BASE_LAYER: Layer = 5;
 
 /** The layers drawn only when the static scene changes: the animated base, the scene under the units and over them. */
-const STATIC_LAYERS: readonly Layer[] = [5, 0, 7];
+const STATIC_LAYERS: readonly Layer[] = [5, 8, 0, 7];
 
 /** The screen's pixel ratio: how many device pixels a CSS pixel covers. */
 export const pixelRatio = (dpr: number | undefined): number => (dpr && dpr > 0 ? dpr : 1);
@@ -819,7 +820,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   cssSize(width, height);
   const world = new Container();
   // Each layer its own render group: moving or fading one (the slide, the blink) does not rebuild the others' draws.
-  const layers = Array.from({ length: 8 }, () => new Container({ isRenderGroup: true }));
+  const layers = Array.from({ length: STACK.length }, () => new Container({ isRenderGroup: true }));
   // The actors are few and slide off the tile they were culled at: they are never culled.
   layers[2].cullableChildren = false;
   world.addChild(...STACK.map((n) => layers[n]));
@@ -928,6 +929,21 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   let rivers: RiverSurface | null = null;
   let current: ShaderSurface | null = null;
   const gl = atlas ? (app.renderer as unknown as { gl: WebGLRenderingContext }).gl : null;
+  // Pixi only logs some failures, so check the first draw before retiring the pictures.
+  const installRiver = (next: ShaderSurface) => {
+    let ok = false;
+    try {
+      if (!gl || !programLinks(gl, next.program)) return false;
+      world.addChildAt(next.mesh, world.getChildIndex(layers[0]));
+      for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; i++);
+      app.render();
+      ok = !gl.isContextLost() && gl.getError() === gl.NO_ERROR;
+      return ok;
+    } finally {
+      if (!ok) next.destroy();
+      redraw(null);
+    }
+  };
   const water: WaterPen | undefined =
     gl && canDrawWater(gl)
       ? {
@@ -990,37 +1006,15 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
           current: (next) => {
             current?.destroy();
             current = null;
-            if (!next) return false;
-            try {
-              if (!programLinks(gl, next.program)) return false;
-              world.addChildAt(next.mesh, world.getChildIndex(layers[0]));
-              for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; i++);
-              app.render();
-              if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) return false;
-              current = next;
-              return true;
-            } finally {
-              if (!current) next.destroy();
-            }
+            if (!next || !installRiver(next)) return false;
+            current = next;
+            return true;
           },
           rivers: (next) => {
             rivers?.surface.destroy();
             rivers = null;
             if (next) {
-              let ok = programLinks(gl, next.surface.program);
-              if (ok) {
-                // A first draw with it, now, and WebGL's word on it, as for the water.
-                world.addChildAt(next.surface.mesh, world.getChildIndex(layers[0]));
-                for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; i++);
-                app.render();
-                ok = !gl.isContextLost() && gl.getError() === gl.NO_ERROR;
-                if (!ok) world.removeChild(next.surface.mesh);
-              }
-              if (!ok) {
-                next.surface.destroy();
-                redraw(null);
-                return false;
-              }
+              if (!installRiver(next.surface)) return false;
               rivers = next;
             }
             redraw(null);
@@ -1289,9 +1283,9 @@ export function canvasPen(host: HTMLElement, width: number, height: number, back
     /** An image's picture. */
     pic?: Picture;
   };
-  const layers: Call[][] = Array.from({ length: 8 }, () => []);
+  const layers: Call[][] = Array.from({ length: STACK.length }, () => []);
   /** The pictures each layer drew last time, and how many times the canvas was drawn. */
-  const shownPics: Set<Picture>[] = Array.from({ length: 8 }, () => new Set());
+  const shownPics: Set<Picture>[] = Array.from({ length: STACK.length }, () => new Set());
   let shows = 0;
   let fog = 1;
   let mark = 1;
@@ -2372,23 +2366,23 @@ export function mapDrawer(
         }
       }
       // Move only the painted ground below the mesh. Trees and all later passes stay on layer 0.
-      let base = riverBase ?? ground.base;
+      const terrainTiles: Op[] = [];
       let below = ground.below;
       if (currentOn) {
-        base = [];
         below = [];
         for (const op of ground.below) {
           if (op.k === 'image' && typeof op.src === 'string') {
             if (op.src.startsWith(RIVER)) continue;
             if (op.src.startsWith(PAINTED)) {
-              base.push(op);
+              terrainTiles.push(op);
               continue;
             }
           }
           below.push(op);
         }
       }
-      await paint(pen!, 5, base, pics, map.h);
+      await paint(pen!, 5, riverBase ?? ground.base, pics, map.h);
+      await paint(pen!, 8, terrainTiles, pics, map.h);
       await spritesReady();
       await paint(pen!, 0, below, pics, map.h, (p) => placeArt(p, map, below));
       await paint(pen!, 7, ground.above, pics, map.h);

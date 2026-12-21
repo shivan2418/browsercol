@@ -39,6 +39,22 @@ it('tapers the three headwaters and carries them into one shared outlet at a fou
   }
 });
 
+it('feeds both outlets at the same point when a tributary enters a delta', () => {
+  const n = riverNet(3, 2, 'ooaaaa', [
+    [0, 1, 1, '1100'],
+    [1, 1, 1, '1101'],
+    [2, 1, 1, '0001'],
+  ]);
+  const delta = n.stretches.get(4)!;
+  const incoming = delta.find((s) => s.from[0] > 1.8)!;
+  expect(
+    delta.filter(
+      (s) =>
+        s !== incoming && s.from[0] === incoming.to[0] && s.from[1] === incoming.to[1] && s.far[0] === incoming.far[1],
+    ),
+  ).toHaveLength(2);
+});
+
 it('shares bank and current samples on both sides of a river crossing', () => {
   const n = riverNet(3, 1, 'aao', [
     [0, 0, 1, '0100'],
