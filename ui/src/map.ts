@@ -98,9 +98,10 @@ import { H, W, boxTop, currentView, nameTop, projection, tracePath } from './pro
 import { FLAT, drawFlat, flatSrc } from './topdown-art';
 import { RIVER, drawRiver } from './topdown-rivers';
 import { topCurrent } from './topdown-current';
+import { topSurf } from './topdown-surf';
 import type { ShaderSurface } from './map-water';
 import { SPRITE_PASS, spritesReady } from './topdown-sprites';
-import { PAINTED, drawPainted, paintedGround } from './topdown-terrain';
+import { PAINTED, drawPainted, latestMap, paintedGround } from './topdown-terrain';
 import { activeUnitFacts, cursor, toMap, type ViewState } from './view';
 
 export type { MapView } from './tileset';
@@ -441,6 +442,8 @@ export interface WaterPen {
   /** Draw these rivers over the water from now on, or none; false if the GPU cannot build their shader. */
   rivers?(next: RiverSurface | null): boolean;
   current?(next: ShaderSurface | null): boolean;
+  /** Draw this surf along the coasts from now on (topdown-surf.ts), or none; false if the GPU cannot. */
+  surf?(next: ShaderSurface | null): boolean;
   /** Show the water and its rivers, or hide them while the Top-down view (#530) is on, which has no shader water. */
   show?(on: boolean): void;
 }
@@ -941,6 +944,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   let surface: WaterSurface | null = null;
   let rivers: RiverSurface | null = null;
   let current: ShaderSurface | null = null;
+  let surf: ShaderSurface | null = null;
   /** The tick the flowing river last moved on, and when it may next. */
   let flowTick = -1;
   let flowNext = 0;
@@ -958,11 +962,11 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
   };
   const gl = atlas ? (app.renderer as unknown as { gl: WebGLRenderingContext }).gl : null;
   // Pixi only logs some failures, so check the first draw before retiring the pictures.
-  const installRiver = (next: ShaderSurface) => {
+  const installRiver = (next: ShaderSurface, under?: ShaderSurface | null) => {
     let ok = false;
     try {
       if (!gl || !programLinks(gl, next.program)) return false;
-      world.addChildAt(next.mesh, world.getChildIndex(layers[0]));
+      world.addChildAt(next.mesh, world.getChildIndex(under?.mesh ?? layers[0]));
       for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; i++);
       app.render();
       ok = !gl.isContextLost() && gl.getError() === gl.NO_ERROR;
@@ -1008,6 +1012,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
           },
           show: (on) => {
             if (current) current.mesh.visible = !on;
+            if (surf) surf.mesh.visible = !on;
             for (const mesh of [surface?.surface.mesh, surface?.surface.overlay, rivers?.surface.mesh]) {
               if (mesh) mesh.visible = on;
             }
@@ -1022,7 +1027,7 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
             if (surface?.surface.fading(now)) redraw(null);
           },
           time: (ms, riversMoving = false) => {
-            if (current) {
+            if (current || surf) {
               // Moving the river draws the whole map again, so it moves on the animated water's tick and not at the
               // screen's rate (one draw then serves both), slower still where a draw costs much (#353), and not at
               // all with no river on the screen.
@@ -1030,8 +1035,9 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
               if (tick === flowTick || ms < flowNext) return;
               flowTick = tick;
               flowNext = ms + 3 * renderCost;
-              if (!riverShown(current)) return;
-              current.uniforms.uTime = ms / 1000;
+              const shown = [current, surf].filter((s) => s && riverShown(s));
+              if (!shown.length) return;
+              for (const s of shown) s!.uniforms.uTime = ms / 1000;
               redraw(null);
               return;
             }
@@ -1044,6 +1050,14 @@ async function pixiPen(host: HTMLElement, width: number, height: number, quality
             current = null;
             if (!next || !installRiver(next)) return false;
             current = next;
+            return true;
+          },
+          // The surf lies under the rivers, which cut the beach it breaks on.
+          surf: (next) => {
+            surf?.destroy();
+            surf = null;
+            if (!next || !installRiver(next, current)) return false;
+            surf = next;
             return true;
           },
           rivers: (next) => {
@@ -1993,6 +2007,8 @@ export function mapDrawer(
   let riverBase: Op[] | null = null;
   let currentKey = '';
   let currentOn = false;
+  let surfKey = '';
+  let surfOn = false;
   let riverKey = '';
   /** The key of the river mesh drawn now, '' for none. */
   let riverMesh = '';
@@ -2332,7 +2348,8 @@ export function mapDrawer(
     animateBase();
     // The shader water moves at the screen's frame rate.
     const moving = waterMotion(terrain);
-    if (moving && (surfaceOn() || (currentOn && moving.rivers))) pen?.water?.time(performance.now(), moving.rivers);
+    if (moving && (surfaceOn() || ((currentOn || surfOn) && moving.rivers)))
+      pen?.water?.time(performance.now(), moving.rivers);
     if (surfaceOn()) pen?.water?.fading(performance.now());
     if (sliding || lifting || (view?.mode === 'units' && view.active) || (view?.mode === 'terrain' && view.selected))
       camera();
@@ -2404,14 +2421,27 @@ export function mapDrawer(
           console.warn('Drawing rivers from their pictures', ex);
         }
       }
+      // The surf along the coasts of the Top-down view, which alone has a river network.
+      const coast = net ? latestMap() : null;
+      const coastKey = coast ? `${coast.w}:${coast.codes}` : '';
+      if (water?.surf && surfKey !== coastKey) {
+        surfKey = coastKey;
+        surfOn = false;
+        try {
+          surfOn = water.surf(coast ? topSurf(coast, water.maxField) : null);
+        } catch (ex) {
+          water.surf(null);
+          console.warn('No surf along the coasts', ex);
+        }
+      }
       // Move only the painted ground below the mesh. Trees and all later passes stay on layer 0.
       const terrainTiles: Op[] = [];
       let below = ground.below;
-      if (currentOn) {
+      if (currentOn || surfOn) {
         below = [];
         for (const op of ground.below) {
           if (op.k === 'image' && typeof op.src === 'string') {
-            if (op.src.startsWith(RIVER)) continue;
+            if (currentOn && op.src.startsWith(RIVER)) continue;
             if (op.src.startsWith(PAINTED)) {
               terrainTiles.push(op);
               continue;
