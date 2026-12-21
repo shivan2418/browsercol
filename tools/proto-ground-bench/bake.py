@@ -87,34 +87,42 @@ def save(rgb, alpha, name):
 
 
 OUT.mkdir(parents=True, exist_ok=True)
-for name in GROUNDS + WATER:
-    own = HERE / 'art' / f'tex-{name}.png'
-    t = Image.open(own if own.exists() else LAY / f'{name}.png').convert('RGB').resize((TILES * T, TILES * T), Image.LANCZOS)
-    save(tint(name, np.asarray(t, np.float32) / 255), None, f'tex-{name}.webp')
-# Water by the shore, and in a lake: the lake texture as clear shallow water, and as fresh water, greener and duller.
-lake = np.asarray(Image.open(OUT / 'tex-lake.webp').convert('RGB'), np.float32) / 255
-save(lake * np.array([.72, 1.02, 1.06], np.float32), None, 'tex-shallows.webp')
-save(lake * np.array([.62, .9, .8], np.float32), None, 'tex-freshwater.webp')
-for name in ['coast'] + GROUNDS[1:]:
-    sheet = Image.open(HERE / 'art' / f'edge-{name}.png').resize((G * T, G * T), Image.LANCZOS)
-    rgb, a = key(sheet)
-    rgb = tint(name, rgb)
-    if name != 'coast':
-        a = a * mainland(a)
-    save(rgb, a, f'edge-{name}.webp')
-# The sprites, at twice the size they are drawn at on a 64-pixel tile, so they stay sharp zoomed in.
-# A tree 180 pixels tall stands .44 of a tile; hills, mountains and mesas as render_edges.py's SIZE has them.
-for folder, stems, scale in (('trees', ['oak', 'autumn', 'fir', 'boreal', 'jungle', 'palm', 'scrub', 'swamp'], .44 * T / 180),
-                             ('relief', ['hill'], .52 * T / 200), ('relief', ['mountain'], 1.25 * T / 300), ('relief', ['mesa'], T / 230)):
-    for stem in stems:
-        for f in sorted((HERE / 'art' / folder).glob(f'{stem}-*.png')):
-            im = Image.open(f).convert('RGBA')
-            im = im.resize((max(2, round(im.width * scale * 2)), max(2, round(im.height * scale * 2))), Image.LANCZOS)
-            im.save(OUT / f'{f.stem}.webp', quality=90, method=6)
+# Which parts to bake: any of ground, sprites, relief, ranges on the command line; all of them with none given.
+# The sheets of hills, mountains and ridges are each baked in a process of their own.
+import sys
+from multiprocessing import get_context
+Pool = get_context('fork').Pool
+PARTS = set(sys.argv[1:]) or {'ground', 'sprites', 'relief', 'ranges'}
+if 'ground' in PARTS:
+    for name in GROUNDS + WATER:
+        own = HERE / 'art' / f'tex-{name}.png'
+        t = Image.open(own if own.exists() else LAY / f'{name}.png').convert('RGB').resize((TILES * T, TILES * T), Image.LANCZOS)
+        save(tint(name, np.asarray(t, np.float32) / 255), None, f'tex-{name}.webp')
+    # Water by the shore, and in a lake: the lake texture as clear shallow water, and as fresh water, greener and duller.
+    lake = np.asarray(Image.open(OUT / 'tex-lake.webp').convert('RGB'), np.float32) / 255
+    save(lake * np.array([.72, 1.02, 1.06], np.float32), None, 'tex-shallows.webp')
+    save(lake * np.array([.62, .9, .8], np.float32), None, 'tex-freshwater.webp')
+    for name in ['coast'] + GROUNDS[1:]:
+        sheet = Image.open(HERE / 'art' / f'edge-{name}.png').resize((G * T, G * T), Image.LANCZOS)
+        rgb, a = key(sheet)
+        rgb = tint(name, rgb)
+        if name != 'coast':
+            a = a * mainland(a)
+        save(rgb, a, f'edge-{name}.webp')
+if 'sprites' in PARTS:
+    # The sprites, at twice the size they are drawn at on a 64-pixel tile, so they stay sharp zoomed in.
+    # A tree 180 pixels tall stands .44 of a tile; hills, mountains and mesas as render_edges.py's SIZE has them.
+    for folder, stems, scale in (('trees', ['oak', 'autumn', 'fir', 'boreal', 'jungle', 'palm', 'scrub', 'swamp'], .44 * T / 180),
+                                 ('relief', ['hill'], .52 * T / 200), ('relief', ['mountain'], 1.25 * T / 300), ('relief', ['mesa'], T / 230)):
+        for stem in stems:
+            for f in sorted((HERE / 'art' / folder).glob(f'{stem}-*.png')):
+                im = Image.open(f).convert('RGBA')
+                im = im.resize((max(2, round(im.width * scale * 2)), max(2, round(im.height * scale * 2))), Image.LANCZOS)
+                im.save(OUT / f'{f.stem}.webp', quality=90, method=6)
 # Hills and peaks painted onto a ground's own texture (art/sheet-hills-<ground>.png: the texture at four times its
 # size with 12 hills raised out of it, in 4 columns and 3 rows; sheet-peaks-<ground>.png: 6 mountains, 3 by 2): each
 # with the ground round it, fading out to nothing, in the ground's own colours.
-for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 'art').glob('sheet-peaks*-*.png')):
+def relief(sheet):
     ground = sheet.stem.split('-')[-1]
     # A second hill sheet (sheet-hills2-<ground>.png) is laid out and cut as the mountains are: 6 groups of hills, each
     # cut along its own outline.
@@ -220,13 +228,17 @@ for sheet in sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 
         alpha = np.minimum(alpha, np.clip(np.asarray(body, np.float32) / 255 * 1.6 - .1, 0, 1))
         im = Image.fromarray((np.dstack([cut, alpha]) * 255 + .5).astype(np.uint8), 'RGBA')
         im.resize((im.width // 2, im.height // 2), Image.LANCZOS).save(OUT / f"{stem}{ground}-{n + (6 if 'peaks2' in sheet.stem else 12 if 'peaks3' in sheet.stem or 'hills2' in sheet.stem else 0)}.webp", quality=92, method=6)
+if 'relief' in PARTS:
+    with Pool() as pool:
+        pool.map(relief, sorted((HERE / 'art').glob('sheet-hills*-*.png')) + sorted((HERE / 'art').glob('sheet-peaks*-*.png')))
 # Mountain ranges two tiles long (art/sheet-rangeh2-<ground>.png: 4 ridges that run left to right, 2 by 2;
 # sheet-rangev2-<ground>.png: 4 that run top to bottom, side by side), each cut along its own outline. A tile is 128
 # across in these pictures. A ridge is as long as its two tiles and no thicker than one: it is scaled to whichever it
 # reaches first, and stands with its foot 8 above the picture's bottom, in the middle from side to side.
 # The ridges were painted on prairie. Each grassy ground gets them too, their skirt of grass in its own colour.
 RANGE_GROUNDS = ['prairie', 'grassland', 'plains', 'savannah', 'tundra']
-for sheet, ground in [(f, g) for f in sorted((HERE / 'art').glob('sheet-range*-*.png')) for g in RANGE_GROUNDS]:
+def ridges(job):
+    sheet, ground = job
     along = 'rangeh' in sheet.stem
     cols, rows = (2, 2) if along else (4, 1)
     (ow, oh), (mw, mh) = ((280, 160), (250, 122)) if along else ((152, 280), (118, 250))
@@ -260,6 +272,9 @@ for sheet, ground in [(f, g) for f in sorted((HERE / 'art').glob('sheet-range*-*
         cy0, cy1 = (y0 - top) * t, (y0 + ch - top) * t
         a[:max(0, int(cy0))] = 0; a[int(min(oh, cy1)):] = 0; a[:, :max(0, int(cx0))] = 0; a[:, int(min(ow, cx1)):] = 0
         Image.fromarray(np.dstack([np.asarray(cut), (a * 255 + .5).astype(np.uint8)]), 'RGBA').save(OUT / f"{sheet.stem[6:].split('-')[0]}{ground}-{n}.webp", quality=92, method=6)
+if 'ranges' in PARTS:
+    with Pool() as pool:
+        pool.map(ridges, [(f, g) for f in sorted((HERE / 'art').glob('sheet-range*-*.png')) for g in RANGE_GROUNDS])
 # The pictures the owner looked through and threw out (2026-12-20): hills that read as hollows, mountains that are wide
 # ridges and massifs and not one compact peak, and half the mesas.
 DISCARD = """knollprairie-2 knollprairie-3 knollprairie-4 knollprairie-5 knollprairie-6 knollprairie-8 knollprairie-9
