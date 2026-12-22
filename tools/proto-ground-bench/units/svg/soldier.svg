@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 620" width="320" height="620">
+  <defs>
+    <linearGradient id="coat" x1="0" x2="1"><stop offset="0" stop-color="#3f63b8"/><stop offset=".55" stop-color="#27448f"/><stop offset="1" stop-color="#16285c"/></linearGradient>
+    <linearGradient id="white" x1="0" x2="1"><stop offset="0" stop-color="#f4efe2"/><stop offset="1" stop-color="#b9b09b"/></linearGradient>
+    <linearGradient id="boot" x1="0" x2="1"><stop offset="0" stop-color="#3a3632"/><stop offset=".5" stop-color="#1c1a18"/><stop offset="1" stop-color="#0c0b0a"/></linearGradient>
+    <linearGradient id="skin" x1="0" x2="1"><stop offset="0" stop-color="#e9b891"/><stop offset="1" stop-color="#b9805c"/></linearGradient>
+    <linearGradient id="wood" x1="0" x2="1"><stop offset="0" stop-color="#8a5a2c"/><stop offset="1" stop-color="#55321a"/></linearGradient>
+    <linearGradient id="steel" x1="0" x2="1"><stop offset="0" stop-color="#c9ccd0"/><stop offset="1" stop-color="#6b6e74"/></linearGradient>
+    <radialGradient id="shade"><stop offset="0" stop-color="#000" stop-opacity=".45"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+  </defs>
+  <ellipse cx="165" cy="590" rx="115" ry="24" fill="url(#shade)"/>
+  <g stroke="#23170d" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+    <!-- far leg, then near leg: white breeches into black boots -->
+    <path d="M168 360 L205 362 L204 440 L172 440 Z" fill="url(#white)"/>
+    <path d="M170 432 L206 432 L207 560 Q232 570 236 586 L236 594 L176 594 Z" fill="url(#boot)"/>
+    <path d="M104 360 L158 362 L154 440 L112 440 Z" fill="url(#white)"/>
+    <path d="M110 430 L156 430 L154 562 Q182 574 186 592 L186 600 L112 600 Z" fill="url(#boot)"/>
+    <!-- far arm, bent to grip the musket -->
+    <path d="M196 132 Q226 136 232 170 L246 236 L250 262 L226 268 L212 230 L198 180 Z" fill="url(#coat)"/>
+    <!-- coat -->
+    <path d="M96 138 Q112 118 150 116 Q196 116 212 136 L218 250 L228 376 Q160 392 88 374 L94 250 Z" fill="url(#coat)"/>
+    <!-- waistcoat showing in the open front -->
+    <path d="M150 122 L176 122 L186 250 L190 372 Q172 378 156 374 L158 250 Z" fill="url(#white)"/>
+    <!-- cross-belts -->
+    <path d="M104 132 L122 124 L206 262 L196 282 Z" fill="#f1ecdf"/>
+    <path d="M204 130 L186 122 L100 258 L104 284 Z" fill="#f1ecdf"/>
+    <!-- near arm hanging, white cuff, hand -->
+    <path d="M96 140 Q72 146 68 180 L62 300 L96 304 L104 190 Z" fill="url(#coat)"/>
+    <path d="M60 296 L98 300 L96 330 L60 326 Z" fill="url(#white)"/>
+    <path d="M64 328 L94 330 Q96 356 80 364 Q64 360 64 328 Z" fill="url(#skin)"/>
+    <!-- musket: one piece from the ground to above the hat -->
+    <path d="M238 594 L262 594 L258 480 L254 330 L246 330 L242 480 Z" fill="url(#wood)"/>
+    <path d="M245 334 L255 334 L253 34 L247 34 Z" fill="url(#steel)"/>
+    <path d="M249 36 L251 36 L250 2 Z" fill="#d8dadd" stroke-width="3"/>
+    <path d="M243 300 L257 300 L257 318 L243 318 Z" fill="#b08a3c" stroke-width="3"/>
+    <!-- the gripping hand and its cuff, over the musket -->
+    <path d="M222 244 L252 236 L258 262 L228 272 Z" fill="url(#white)"/>
+    <path d="M236 262 L262 254 Q270 274 258 286 Q240 290 236 262 Z" fill="url(#skin)"/>
+    <!-- neck stock, head, hair, hat -->
+    <path d="M136 104 L172 104 L176 126 L132 126 Z" fill="url(#white)"/>
+    <path d="M118 62 Q112 96 126 108 Q112 112 110 86 Z" fill="#4a3018"/>
+    <ellipse cx="152" cy="80" rx="29" ry="34" fill="url(#skin)"/>
+    <path d="M94 56 Q110 22 152 18 Q196 20 214 52 Q222 62 204 62 Q152 50 104 66 Q86 66 94 56 Z" fill="#17140f"/>
+    <path d="M100 60 Q152 44 208 58" fill="none" stroke="#d9c98a" stroke-width="5"/>
+  </g>
+  <!-- the least a face needs: eye line and the shade under the hat -->
+  <path d="M126 62 Q152 52 180 60 L180 70 Q152 62 126 72 Z" fill="#000" opacity=".28"/>
+  <ellipse cx="146" cy="80" rx="4" ry="3" fill="#2a1a10"/><ellipse cx="168" cy="80" rx="4" ry="3" fill="#2a1a10"/>
+</svg>
