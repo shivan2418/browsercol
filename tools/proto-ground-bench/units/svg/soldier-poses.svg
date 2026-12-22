@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-40 -110 860 740" width="860" height="740">
+  <defs>
+    <linearGradient id="coat" x1="0" x2="1"><stop offset="0" stop-color="#3f63b8"/><stop offset=".55" stop-color="#27448f"/><stop offset="1" stop-color="#16285c"/></linearGradient>
+    <linearGradient id="white" x1="0" x2="1"><stop offset="0" stop-color="#f4efe2"/><stop offset="1" stop-color="#b9b09b"/></linearGradient>
+    <linearGradient id="boot" x1="0" x2="1"><stop offset="0" stop-color="#3a3632"/><stop offset=".5" stop-color="#1c1a18"/><stop offset="1" stop-color="#0c0b0a"/></linearGradient>
+    <linearGradient id="skin" x1="0" x2="1"><stop offset="0" stop-color="#e9b891"/><stop offset="1" stop-color="#b9805c"/></linearGradient>
+    <radialGradient id="shade"><stop offset="0" stop-color="#000" stop-opacity=".45"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <!-- A flintlock musket in profile, butt at 0, muzzle at 490, barrel along the top. -->
+    <g id="musket" stroke="#23170d" stroke-width="5" stroke-linejoin="round">
+      <path d="M118 -12 L490 -9 L490 1 L118 2 Z" fill="#8f9399"/>
+      <path d="M0 -10 Q62 -14 122 -13 L126 4 L412 3 L412 16 L172 22 Q130 24 104 28 Q54 36 4 46 Z" fill="#7a4a22"/>
+      <path d="M0 -12 L8 -12 L10 48 L2 48 Z" fill="#c9a24a" stroke-width="3"/>
+      <path d="M124 -24 L140 -30 L150 -14 L172 -14 L174 6 L122 6 Z" fill="#3b3b3f" stroke-width="3"/>
+      <path d="M128 24 Q146 48 170 24" fill="none" stroke="#c9a24a" stroke-width="6"/>
+      <path d="M262 -12 L272 -12 L272 16 L262 16 Z M388 -12 L398 -12 L398 14 L388 14 Z" fill="#c9a24a" stroke-width="3"/>
+    </g>
+    <g id="legs" stroke="#23170d" stroke-width="5" stroke-linejoin="round">
+      <path d="M168 360 L205 362 L204 440 L172 440 Z" fill="url(#white)"/>
+      <path d="M170 432 L206 432 L207 560 Q232 570 236 586 L236 594 L176 594 Z" fill="url(#boot)"/>
+      <path d="M104 360 L158 362 L154 440 L112 440 Z" fill="url(#white)"/>
+      <path d="M110 430 L156 430 L154 562 Q182 574 186 592 L186 600 L112 600 Z" fill="url(#boot)"/>
+    </g>
+    <g id="trunk" stroke="#23170d" stroke-width="5" stroke-linejoin="round">
+      <path d="M96 138 Q112 118 150 116 Q196 116 212 136 L218 250 L228 376 Q160 392 88 374 L94 250 Z" fill="url(#coat)"/>
+      <path d="M150 122 L176 122 L186 250 L190 372 Q172 378 156 374 L158 250 Z" fill="url(#white)"/>
+      <path d="M104 132 L122 124 L206 262 L196 282 Z" fill="#f1ecdf"/>
+      <path d="M204 130 L186 122 L100 258 L104 284 Z" fill="#f1ecdf"/>
+    </g>
+    <g id="head">
+      <g stroke="#23170d" stroke-width="5" stroke-linejoin="round">
+        <path d="M136 104 L172 104 L176 126 L132 126 Z" fill="url(#white)"/>
+        <path d="M118 62 Q112 96 126 108 Q112 112 110 86 Z" fill="#4a3018"/>
+        <ellipse cx="152" cy="80" rx="29" ry="34" fill="url(#skin)"/>
+        <path d="M94 56 Q110 22 152 18 Q196 20 214 52 Q222 62 204 62 Q152 50 104 66 Q86 66 94 56 Z" fill="#17140f"/>
+        <path d="M100 60 Q152 44 208 58" fill="none" stroke="#d9c98a" stroke-width="5"/>
+      </g>
+      <ellipse cx="146" cy="80" rx="4" ry="3" fill="#2a1a10"/><ellipse cx="168" cy="80" rx="4" ry="3" fill="#2a1a10"/>
+    </g>
+    <g id="hand" stroke="#23170d" stroke-width="5"><ellipse rx="19" ry="17" fill="url(#skin)"/></g>
+  </defs>
+
+  <!-- A: order arms. The musket stands on its butt beside him, one hand on it. -->
+  <g>
+    <ellipse cx="165" cy="592" rx="120" ry="24" fill="url(#shade)"/>
+    <use xlink:href="#legs"/>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M208 146 L232 228 L250 268" stroke="#23170d" stroke-width="46"/>
+      <path d="M208 146 L232 228 L250 268" stroke="#27448f" stroke-width="36"/>
+    </g>
+    <use xlink:href="#trunk"/>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M92 148 L72 240 L74 318" stroke="#23170d" stroke-width="46"/>
+      <path d="M92 148 L72 240 L74 318" stroke="#3558a8" stroke-width="36"/>
+      <path d="M73 300 L74 320" stroke="#f1ecdf" stroke-width="38" stroke-linecap="butt"/>
+    </g>
+    <use xlink:href="#hand" transform="translate(75 344)"/>
+    <use xlink:href="#musket" transform="translate(256 596) rotate(-92) scale(1.0 1.05)"/>
+    <use xlink:href="#hand" transform="translate(250 268)"/>
+    <use xlink:href="#head"/>
+  </g>
+
+  <!-- B: held across the body in both hands, as FreeCol's soldier holds his. -->
+  <g transform="translate(440 0)">
+    <ellipse cx="165" cy="592" rx="120" ry="24" fill="url(#shade)"/>
+    <use xlink:href="#legs"/>
+    <use xlink:href="#trunk"/>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M92 148 L66 244 L120 262" stroke="#23170d" stroke-width="46"/>
+      <path d="M92 148 L66 244 L120 262" stroke="#3558a8" stroke-width="36"/>
+      <path d="M210 148 L238 226 L180 196" stroke="#23170d" stroke-width="46"/>
+      <path d="M210 148 L238 226 L180 196" stroke="#27448f" stroke-width="36"/>
+    </g>
+    <use xlink:href="#musket" transform="translate(70 352) rotate(-60) scale(1.0 1.05)"/>
+    <use xlink:href="#hand" transform="translate(124 264)"/>
+    <use xlink:href="#hand" transform="translate(166 196)"/>
+    <use xlink:href="#head"/>
+  </g>
+</svg>
