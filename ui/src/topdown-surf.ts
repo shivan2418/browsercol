@@ -131,8 +131,8 @@ uniform sampler2D uShore;
 uniform float uTime;
 const float WATERLINE = 11.5;
 // A wave is SPACING pixels behind the one before it and comes in every PERIOD seconds.
-const float SPACING = 13.0;
-const float PERIOD = 6.0;
+const float SPACING = 16.0;
+const float PERIOD = 7.5;
 float hash(vec2 p) {
   p = fract(p * vec2(0.1031, 0.1030));
   p += dot(p, p.yx + 33.33);
@@ -143,34 +143,29 @@ float vnoise(vec2 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-// How strong a wave is when its crest is x pixels out from the waterline: it rises as it comes in, and is spent
-// a little way up the sand.
-float strength(float x) { return smoothstep(17.0, 8.0, x) * smoothstep(-9.0, -3.0, x); }
 void main() {
   vec4 f = texture(uShore, vUV);
-  float d = (f.r - ${EDGE.toFixed(2)}) / ${PER_TILE.toFixed(2)} * ${T}.0;
-  if (d < 6.0 || d > 36.0) { finalColor = vec4(0.0); return; }
+  vec2 d = (f.rb - ${EDGE.toFixed(2)}) / ${PER_TILE.toFixed(2)} * ${T}.0;
+  if (d.y < 2.0 || d.x > 40.0) { finalColor = vec4(0.0); return; }
   float warm = f.g;
-  // Pixels out to sea from the waterline, which is not quite even.
-  float x = d - WATERLINE + 5.0 * (vnoise(vMap / 23.0) - 0.5) + 1.6 * (vnoise(vMap / 8.0 + 31.0) - 0.5);
-  // Along the shore the waves come in at different times.
-  float lag = 3.0 * vnoise(vMap / 90.0) + 0.8 * vnoise(vMap / 33.0 + 9.0);
-  float ph = x / SPACING + uTime / PERIOD + lag;
-  float id = floor(ph);
-  // 0 at a crest, growing out to sea behind it; 1 is the next crest, coming in.
-  float c = ph - id;
-  float crest = x - c * SPACING;
-  // A wave breaks as it nears the sand: the line of its crest becomes a sheet of foam that runs out and thins.
-  float surge = smoothstep(7.0, 1.0, crest);
-  float tail = mix(2.2, 6.5, surge);
-  float behind = strength(crest) * mix(0.5, 1.0, surge) * exp(-c * SPACING / tail);
-  float ahead = strength(crest + SPACING) * 0.5 * smoothstep(1.0 - max(2.6, 1.6 * vAA) / SPACING, 1.0, c);
-  // A crest is not one line all along the shore, but arcs with gaps between, longer as it breaks.
-  float arcs = smoothstep(mix(0.45, 0.22, surge), mix(0.62, 0.47, surge), vnoise(vMap / 16.0 + id * vec2(17.31, 7.7)));
-  float arcsNext = smoothstep(0.45, 0.62, vnoise(vMap / 16.0 + (id + 1.0) * vec2(17.31, 7.7)));
-  float lace = 0.45 + 0.55 * smoothstep(0.25, 0.7, vnoise(vMap / 2.6 + id * 3.1) * 0.7 + vnoise(vMap / 6.0 + id) * 0.3);
-  float foam = (behind * arcs * lace + ahead * arcsNext) * smoothstep(-4.5, 0.5, x);
-  float a = clamp(foam, 0.0, 1.0) * mix(0.5, 0.7, warm);
+  float x = d.x - WATERLINE + 2.8 * (vnoise(vMap / 15.0) - 0.5);
+  // Keep each breaker together from four pixels ahead to twelve behind.
+  // Both ends are transparent where the wave number and foam pattern change.
+  float lag = 1.6 * vnoise(vMap / 82.0) + 0.38 * vnoise(vMap / 29.0 + 9.0);
+  float phase = (x + 4.0) / SPACING + uTime / PERIOD + lag;
+  float id = floor(phase);
+  float behind = fract(phase) * SPACING - 4.0;
+  float crest = x - behind;
+  float surge = 1.0 - smoothstep(0.0, 8.0, crest);
+  float strength = smoothstep(-8.0, -2.0, crest) * (1.0 - smoothstep(5.0, 15.0, crest));
+  // Short ripples spread out as they break, leaving flecks in the wash.
+  float patchiness = vnoise(vMap / 18.0 + id * vec2(17.31, 7.7));
+  float arcs = smoothstep(0.33, 0.72, patchiness + 0.17 * surge);
+  float lace = vnoise(vMap / 3.1 + id * 3.1);
+  float front = smoothstep(-1.2 - vAA, 0.0, behind);
+  float wash = 1.0 - smoothstep(0.0, 3.0 + surge * 8.0, behind);
+  float foam = front * wash * strength * arcs * mix(0.48, 1.0, surge) * (0.36 + 0.64 * lace);
+  float a = foam * smoothstep(-6.0, -2.0, x) * smoothstep(2.0, 6.0, d.y) * mix(0.32, 0.67, warm);
   vec3 col = mix(vec3(0.84, 0.89, 0.93), vec3(0.97, 1.0, 0.99), warm);
   finalColor = vec4(col * a, a);
 }`;
