@@ -7,6 +7,18 @@ import { paintedSrc, warmthCodes } from './topdown-terrain';
 // Three by three: arctic land down the left, ocean in the middle and on the right.
 const COLD = 'iooiooioo';
 
+it('rounds both the tip of a headland and the crease in a bay', () => {
+  // Sample 12 px along each axis from the tile corner. The painted beach cuts
+  // inside a point and fills in a bay, unlike the distance to the squares.
+  const diagonal = (codes: string) => {
+    const f = surfField(codes, 2, 2);
+    const i = SHORE_TEXELS + 1;
+    return ((f.data[4 * (i * f.cols + i)] / 255 - 0.25) * T) / 0.6;
+  };
+  expect(diagonal('iooo')).toBeGreaterThan(19);
+  expect(diagonal('iiio')).toBeLessThan(9);
+});
+
 it('gives the sea the warmth of the land near it, and none where no land is near', () => {
   expect(warmthCodes('iooiooioo', 3, 3)).toBe('000000000');
   expect(warmthCodes('eooeooeoo', 3, 3)).toBe('999999999');

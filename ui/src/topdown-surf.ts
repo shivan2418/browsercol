@@ -14,7 +14,7 @@ const [EDGE, PER_TILE] = [0.25, 0.6];
 
 /**
  * The shore of a map, from every tile's code (groundCodes): a field of the whole map, SHORE_TEXELS to a tile, whose
- * red is how far a point is from the nearest land tile (below EDGE on the land) and whose green is how warm the
+ * red is the rounded distance to land, blue the original distance and green how warm the
  * country is there; and a square for every sea tile with land beside it.
  */
 export function surfField(codes: string, w: number, h: number) {
@@ -75,10 +75,31 @@ export function surfField(codes: string, w: number, h: number) {
               total += k;
             }
           const p = ((y * K + ty) * cols + x * K + tx) * 4;
-          data[p] = Math.round(255 * Math.min(1, Math.max(0, EDGE + PER_TILE * (land[i] ? -d : d))));
+          data[p + 2] = Math.round(255 * Math.min(1, Math.max(0, EDGE + PER_TILE * (land[i] ? -d : d))));
           data[p + 1] = Math.round(255 * (total > 0 ? sum / total : 1));
-          data[p + 3] = 255;
         }
+    }
+  // A binomial blur of the signed distance leaves a straight slope alone but cuts
+  // across a headland and fills in a bay. Work across tile boundaries, using alpha
+  // for the horizontal pass. Six coin flips give a spread of about ten map pixels.
+  const weights = [1, 6, 15, 20, 15, 6, 1];
+  for (let y = 0; y < rows; y++)
+    for (let x = 0; x < cols; x++) {
+      let sum = 0;
+      for (let k = -3; k <= 3; k++) {
+        const sx = Math.max(0, Math.min(cols - 1, x + k));
+        sum += weights[k + 3] * data[(y * cols + sx) * 4 + 2];
+      }
+      data[(y * cols + x) * 4 + 3] = Math.round(sum / 64);
+    }
+  for (let y = 0; y < rows; y++)
+    for (let x = 0; x < cols; x++) {
+      let sum = 0;
+      for (let k = -3; k <= 3; k++) {
+        const sy = Math.max(0, Math.min(rows - 1, y + k));
+        sum += weights[k + 3] * data[(sy * cols + x) * 4 + 3];
+      }
+      data[(y * cols + x) * 4] = Math.round(sum / 64);
     }
   return { cols, rows, data, positions, uv, indices };
 }
